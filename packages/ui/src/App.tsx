@@ -619,6 +619,7 @@ function NavPanel({
     <>
     <aside
       className="panel panel--nav"
+      id="workspace-navigation"
       data-testid="nav-panel"
       aria-label="Navigation"
     >
@@ -1296,6 +1297,7 @@ function UtilityPanel({
   return (
     <aside
       className="panel panel--utility"
+      id="workspace-context"
       data-testid="utility-panel"
       aria-label="Note context"
     >
@@ -1365,6 +1367,17 @@ function MobileTabs({
   );
 }
 
+type WorkspacePreferences = { navigation: boolean; context: boolean; wide: boolean };
+const defaultWorkspace: WorkspacePreferences = { navigation: true, context: true, wide: false };
+const workspaceKey = "stout.workspace.v1";
+function readWorkspace(): WorkspacePreferences {
+  try {
+    const saved = JSON.parse(localStorage.getItem(workspaceKey) ?? "null");
+    return Object.fromEntries(Object.entries(defaultWorkspace).map(([key, fallback]) =>
+      [key, typeof saved?.[key] === "boolean" ? saved[key] : fallback])) as WorkspacePreferences;
+  } catch { return defaultWorkspace; }
+}
+
 export interface AppProps {
   /** Swappable editor seam; defaults to the TipTap implementation. */
   Editor?: EditorComponent;
@@ -1402,6 +1415,12 @@ export function App({
   onConflicts,
   fetchImpl = fetch,
 }: AppProps = {}) {
+  const [workspace, setWorkspace] = useState(readWorkspace);
+  useEffect(() => {
+    try { localStorage.setItem(workspaceKey, JSON.stringify(workspace)); } catch { /* private/full storage: keep session usable */ }
+  }, [workspace]);
+  const toggleWorkspace = (key: keyof WorkspacePreferences) =>
+    setWorkspace((previous) => ({ ...previous, [key]: !previous[key] }));
   const health = useHealth(fetchImpl);
   const [selected, setSelected] = useState<string | null>(null);
   const [mobilePane, setMobilePane] = useState<MobilePane>("editor");
@@ -1446,7 +1465,23 @@ export function App({
   }, [treeResult, selectNote]);
 
   return (
-    <div className="app-shell" data-mobile-pane={mobilePane}>
+    <div className="app-shell" data-mobile-pane={mobilePane}
+      data-navigation={workspace.navigation} data-context={workspace.context} data-wide={workspace.wide}>
+      <header className="workspace-toolbar">
+        <span className="workspace-toolbar__brand">Stoutpad</span>
+        <div role="group" aria-label="Workspace layout" className="workspace-controls">
+          <button type="button" className="btn btn--layout desktop-control" aria-pressed={workspace.navigation}
+            aria-controls="workspace-navigation" onClick={() => toggleWorkspace("navigation")}>
+            <span aria-hidden="true">▤</span> Navigation
+          </button>
+          <button type="button" className="btn btn--layout" aria-pressed={workspace.wide}
+            onClick={() => toggleWorkspace("wide")}><span aria-hidden="true">↔</span> Wide note</button>
+          <button type="button" className="btn btn--layout desktop-control" aria-pressed={workspace.context}
+            aria-controls="workspace-context" onClick={() => toggleWorkspace("context")}>
+            <span aria-hidden="true">☷</span> Context
+          </button>
+        </div>
+      </header>
       <div className="workspace">
         <NavPanel
           treeResult={treeResult}

@@ -31,6 +31,7 @@ import {
 
 afterEach(() => {
   cleanup();
+  localStorage.clear();
   vi.unstubAllGlobals();
 });
 
@@ -924,5 +925,33 @@ describe("App conflict notifications", () => {
     // Dismissal removes the toast entirely; the workspace was never blocked.
     fireEvent.click(screen.getByTestId("conflict-dismiss"));
     await waitFor(() => expect(screen.queryByTestId("conflict-toast")).toBeNull());
+  });
+});
+
+
+describe("workspace preferences", () => {
+  it("collapses both sidebars, expands note width, and restores choices after remount", () => {
+    stubApi({ [HEALTH_PATH]: health, [TREE_PATH]: tree });
+    const { unmount } = render(<App />);
+    for (const name of ["Navigation", "Context", "Wide note"]) {
+      fireEvent.click(screen.getByRole("button", { name }));
+    }
+    expect(document.querySelector(".app-shell")?.getAttribute("data-navigation")).toBe("false");
+    expect(document.querySelector(".app-shell")?.getAttribute("data-context")).toBe("false");
+    expect(document.querySelector(".app-shell")?.getAttribute("data-wide")).toBe("true");
+    unmount();
+    render(<App />);
+    expect(screen.getByRole("button", { name: "Navigation" }).getAttribute("aria-pressed")).toBe("false");
+    expect(screen.getByRole("button", { name: "Wide note" }).getAttribute("aria-pressed")).toBe("true");
+    // Mobile access remains present even when both desktop panels are collapsed.
+    expect(screen.getByRole("tab", { name: "Navigation" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Navigation" }));
+    expect(screen.getByRole("button", { name: "Navigation" }).getAttribute("aria-pressed")).toBe("true");
+  });
+  it("recovers from malformed stored preferences", () => {
+    localStorage.setItem("stout.workspace.v1", "invalid");
+    stubApi({ [HEALTH_PATH]: health, [TREE_PATH]: tree });
+    render(<App />);
+    expect(screen.getByRole("button", { name: "Context" }).getAttribute("aria-pressed")).toBe("true");
   });
 });
