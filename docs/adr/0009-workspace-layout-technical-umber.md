@@ -122,3 +122,18 @@ broken); no test asserts on colour, so this is safe.
 - **Fonts degrade gracefully.** With the named families absent, the system stack
   renders a faithful-enough approximation and nothing is fetched; installing or
   self-hosting the families later upgrades the type with no code change.
+
+## Amendment — 2026-12-07, issue #16 (first increment)
+
+Scott's November 23 stewardship authorization supersedes the historical human
+visual sign-off gate above. Agent review plus verification now permits delivery.
+The shared SPA fills the viewport width. A compact always-visible workspace bar
+provides accessible pressed-state toggles for both desktop sidebars and readable
+(default 760px) versus wide note content. Preferences are local to each browser
+profile (`stout.workspace.v1`), validated on read, and best-effort on write; blocked
+storage must not prevent use. Mobile tabs ignore desktop collapse preferences so
+no panel becomes unreachable. Browser and Electron still use exactly one UI.
+
+This is a partial delivery of #16: richer breadcrumbs/dates, expanded editable
+metadata with deliberate upward-scroll reveal, and broader icon treatment remain
+open. No note serialization or persistence contracts change in this increment.

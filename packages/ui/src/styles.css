@@ -140,7 +140,6 @@ body {
   flex-direction: column;
   padding: var(--gutter);
   gap: var(--gutter);
-  max-width: var(--max-width);
   margin: 0 auto;
 }
 
@@ -1043,4 +1042,26 @@ body {
   .editor-article {
     padding: var(--gutter) var(--margin-mobile) 64px;
   }
+}
+
+/* Shared browser/Electron workspace controls. Preferences affect desktop sidebars
+ * only; mobile tabs always retain access to every panel. */
+.workspace-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex: none; }
+.workspace-toolbar__brand { font-family: var(--font-headline); font-weight: 600; letter-spacing: -.02em; }
+.workspace-controls { display: flex; gap: 8px; }
+.btn--layout { padding: 6px 10px; background: var(--color-surface-container-low); color: var(--color-on-surface-variant); border-color: var(--color-outline-variant); }
+.btn--layout[aria-pressed="true"] { color: var(--color-tertiary); border-color: var(--color-tertiary-container); background: var(--color-surface-container); }
+.btn--layout:focus-visible { outline: 2px solid var(--color-tertiary); outline-offset: 3px; }
+.app-shell[data-wide="true"] .editor-article { max-width: none; width: 100%; }
+@media (min-width: 1024px) {
+  .app-shell[data-navigation="false"] { --nav-width: 0px; }
+  .app-shell[data-context="false"] { --utility-width: 0px; }
+  .app-shell[data-navigation="false"] .workspace { grid-template-columns: minmax(0, 1fr) var(--utility-width); }
+  .app-shell[data-context="false"] .workspace { grid-template-columns: var(--nav-width) minmax(0, 1fr); }
+  .app-shell[data-navigation="false"][data-context="false"] .workspace { grid-template-columns: minmax(0, 1fr); }
+  .app-shell[data-navigation="false"] .panel--nav, .app-shell[data-context="false"] .panel--utility { display: none; }
+}
+@media (max-width: 1023px) {
+  .desktop-control { display: none; }
+  .workspace-toolbar { gap: 8px; }
 }
