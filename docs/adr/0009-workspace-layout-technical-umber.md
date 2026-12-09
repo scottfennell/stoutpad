@@ -137,3 +137,38 @@ no panel becomes unreachable. Browser and Electron still use exactly one UI.
 This is a partial delivery of #16: richer breadcrumbs/dates, expanded editable
 metadata with deliberate upward-scroll reveal, and broader icon treatment remain
 open. No note serialization or persistence contracts change in this increment.
+
+## Amendment — 2026-12-09, issue #16 (second increment)
+
+The center header is now a richer sticky metadata surface, while preserving the
+three-panel + mobile-tab structure introduced above.
+
+- `note-header` stays sticky inside the editor scroll container; the navigation
+  and utility panel headers are also pinned at panel top.
+- The center header no longer shows implementation-only `NOTE`/`SECTION` badges
+  or backing-file paths. Those details remain in the right Context > Details
+  section only.
+- The header now renders clickable breadcrumbs (`Home` -> ancestors -> current),
+  a compact created/updated date strip when present, and an explicit metadata
+  toggle.
+
+Metadata editing stays in the same note autosave/squash flow (ADR 0004): edits
+to title/tags/created/updated recombine with the body and post through
+`POST /api/note/sync`, preserving unknown frontmatter `extra` fields untouched.
+
+To prevent accidental expansion during normal reading, the editor scroll surface
+uses a deliberate reveal threshold before opening metadata from the top edge:
+
+- only when `scrollTop <= 1`
+- within a rolling `1000ms` window
+- either at least `2` distinct upward wheel impulses, or at least `160px`
+  accumulated upward pull distance
+- reset on downward scroll, or when the window expires
+
+Expanded metadata collapses on `Escape`, and on meaningful downward scroll
+(`scrollTop > 48`) when focus is outside the metadata editor.
+
+Icon treatment was restored with a local inline SVG module (`icons.tsx`, no
+third-party icon package) and Technical Umber blue (`tertiary`) accents were
+applied to interactive icons, breadcrumb affordances, metadata controls, and
+header pills.

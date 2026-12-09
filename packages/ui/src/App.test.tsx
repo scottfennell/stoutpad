@@ -4,6 +4,7 @@ import {
   fireEvent,
   render,
   screen,
+  within,
   waitFor,
   act,
 } from "@testing-library/react";
@@ -307,6 +308,14 @@ function getCount(url: string): number {
       ([u, init]) =>
         u === url && (init as RequestInit | undefined)?.method !== "POST",
     ).length;
+}
+
+function editorScrollContainer(): HTMLDivElement {
+  const container = screen
+    .getByTestId("editor-panel")
+    .querySelector(".panel__scroll") as HTMLDivElement | null;
+  if (container === null) throw new Error("editor scroll container not found");
+  return container;
 }
 
 /**
@@ -636,6 +645,211 @@ describe("App frontmatter & attachments", () => {
     });
 
     expect(await screen.findByText("disk full")).toBeTruthy();
+  });
+});
+
+describe("App metadata header increment", () => {
+  it("renders breadcrumbs, navigates via ancestor click, and hides note file path", async () => {
+    const ideas: NoteContentResponse = {
+      path: "projects/ideas",
+      file: "projects/ideas.md",
+      markdown: "# Ideas\n",
+    };
+    const projects: NoteContentResponse = {
+      path: "projects",
+      file: "projects/_index.md",
+      markdown: "# Projects\n",
+    };
+    stubApi({
+      [HEALTH_PATH]: health,
+      [TREE_PATH]: tree,
+      [`${NOTE_PATH}?path=projects%2Fideas`]: ideas,
+      [`${NOTE_PATH}?path=projects`]: projects,
+    });
+
+    render(<App Editor={FakeEditor} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Ideas" }));
+
+    const breadcrumbs = await screen.findByTestId("note-breadcrumbs");
+    expect(breadcrumbs.textContent).toContain("Home");
+    expect(breadcrumbs.textContent).toContain("Projects");
+    expect(breadcrumbs.textContent).toContain("Ideas");
+    expect(screen.queryByTestId("note-file")).toBeNull();
+
+    fireEvent.click(
+      within(breadcrumbs).getByRole("button", { name: "Projects" }),
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByTestId("note-content").getAttribute("data-note-path"),
+      ).toBe("projects"),
+    );
+  });
+
+  it("shows created and updated metadata dates when present", async () => {
+    const note: NoteContentResponse = {
+      path: "notes",
+      file: "notes.md",
+      markdown:
+        "---\ncreated: 2026-12-01\nupdated: 2026-12-08\ntags: [alpha]\n---\n\n# Notes\n",
+    };
+    stubApi({
+      [HEALTH_PATH]: health,
+      [TREE_PATH]: tree,
+      [`${NOTE_PATH}?path=notes`]: note,
+    });
+
+    render(<App Editor={FakeEditor} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Notes" }));
+    const dates = await screen.findByTestId("note-dates");
+    expect(dates.textContent).toContain("Created: 2026-12-01");
+    expect(dates.textContent).toContain("Updated: 2026-12-08");
+  });
+
+  it("expands and collapses metadata editor via explicit toggle", async () => {
+    const note: NoteContentResponse = {
+      path: "notes",
+      file: "notes.md",
+      markdown: "# Notes\n",
+    };
+    stubApi({
+      [HEALTH_PATH]: health,
+      [TREE_PATH]: tree,
+      [`${NOTE_PATH}?path=notes`]: note,
+    });
+
+    render(<App Editor={FakeEditor} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Notes" }));
+
+    const toggle = await screen.findByTestId("metadata-toggle");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByTestId("note-metadata-editor")).toBeTruthy();
+
+    fireEvent.keyDown(screen.getByTestId("note-metadata-editor"), { key: "Escape" });
+    await waitFor(() =>
+      expect(screen.queryByTestId("note-metadata-editor")).toBeNull(),
+    );
+  });
+
+  it("requires deliberate upward reveal effort and collapses on meaningful downward scroll", async () => {
+    const note: NoteContentResponse = {
+      path: "notes",
+      file: "notes.md",
+      markdown: "# Notes\n",
+    };
+    stubApi({
+      [HEALTH_PATH]: health,
+      [TREE_PATH]: tree,
+      [`${NOTE_PATH}?path=notes`]: note,
+    });
+
+    render(<App Editor={FakeEditor} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Notes" }));
+
+    const scroller = editorScrollContainer();
+    scroller.scrollTop = 0;
+    fireEvent.wheel(scroller, { deltaY: -60 });
+    expect(screen.queryByTestId("note-metadata-editor")).toBeNull();
+
+    fireEvent.wheel(scroller, { deltaY: -60 });
+    await waitFor(() =>
+      expect(screen.getByTestId("note-metadata-editor")).toBeTruthy(),
+    );
+
+    scroller.scrollTop = 64;
+    fireEvent.scroll(scroller);
+    await waitFor(() =>
+      expect(screen.queryByTestId("note-metadata-editor")).toBeNull(),
+    );
+  });
+
+  it("edits metadata fields and syncs markdown while preserving body and extra frontmatter", async () => {
+    const note: NoteContentResponse = {
+      path: "notes",
+      file: "notes.md",
+      markdown:
+        "---\ntitle: Original\ncreated: 2026-12-01\nupdated: 2026-12-02\nowner: team\ntags: [alpha]\n---\n\n# Body\n\nKeep me.\n",
+    };
+    stubApi({
+      [HEALTH_PATH]: health,
+      [TREE_PATH]: tree,
+      [`${NOTE_PATH}?path=notes`]: note,
+      [SYNC_PATH]: { path: "notes", action: "autosave", wipBranch: "wip/notes" },
+    });
+
+    render(<App Editor={FakeEditor} debounceMs={0} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Notes" }));
+    fireEvent.click(await screen.findByTestId("metadata-toggle"));
+
+    fireEvent.change(screen.getByTestId("metadata-title-input"), {
+      target: { value: "Refined " },
+    });
+    expect((screen.getByTestId("metadata-title-input") as HTMLInputElement).value).toBe(
+      "Refined ",
+    );
+    fireEvent.change(screen.getByTestId("metadata-title-input"), {
+      target: { value: "Refined Title" },
+    });
+    fireEvent.change(screen.getByTestId("metadata-tag-input"), {
+      target: { value: "#roadmap" },
+    });
+    fireEvent.keyDown(screen.getByTestId("metadata-tag-input"), { key: "Enter" });
+    fireEvent.click(screen.getByRole("button", { name: "Remove tag alpha" }));
+    fireEvent.change(screen.getByTestId("metadata-created-input"), {
+      target: { value: "2026-01-01" },
+    });
+    fireEvent.change(screen.getByTestId("metadata-updated-input"), {
+      target: { value: "2026-01-08" },
+    });
+
+    await waitFor(() =>
+      expect(screen.getByTestId("note-title-heading").textContent).toBe("Refined Title"),
+    );
+    expect(screen.getAllByTestId("note-tag").map((el) => el.textContent)).toEqual([
+      "#roadmap",
+    ]);
+
+    await waitFor(() => expect(syncBodies().length).toBeGreaterThan(0));
+    const last = syncBodies().at(-1);
+    const markdown = last?.markdown ?? "";
+    expect(markdown).toContain("title: Refined Title");
+    expect(markdown).toContain("created: 2026-01-01");
+    expect(markdown).toContain("updated: 2026-01-08");
+    expect(markdown).toContain("owner: team");
+    expect(markdown).toContain("tags: [roadmap]");
+    expect(markdown).toContain("# Body");
+    expect(markdown).toContain("Keep me.");
+    expect(getCount(TREE_PATH)).toBe(1);
+  });
+
+  it("keeps sticky header structure and mobile tabs intact", async () => {
+    const note: NoteContentResponse = {
+      path: "notes",
+      file: "notes.md",
+      markdown: "# Notes\n",
+    };
+    stubApi({
+      [HEALTH_PATH]: health,
+      [TREE_PATH]: tree,
+      [`${NOTE_PATH}?path=notes`]: note,
+    });
+
+    render(<App Editor={FakeEditor} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Notes" }));
+
+    await screen.findByTestId("note-title-heading");
+
+    expect(document.querySelector(".panel--nav .nav__header")).toBeTruthy();
+    expect(document.querySelector(".panel--editor .note-header")).toBeTruthy();
+    expect(document.querySelector(".panel--utility .utility__header")).toBeTruthy();
+    expect(screen.getAllByRole("tab").map((el) => el.textContent)).toEqual([
+      "Navigation",
+      "Editor",
+      "Context",
+    ]);
   });
 });
 
