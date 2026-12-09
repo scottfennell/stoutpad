@@ -447,6 +447,8 @@ body {
   top: 0;
   z-index: 10;
   background: var(--color-surface-container-lowest);
+  max-height: calc(100vh - 140px);
+  overflow-y: auto;
 }
 
 .note-header__top {

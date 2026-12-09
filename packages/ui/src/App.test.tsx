@@ -785,6 +785,12 @@ describe("App metadata header increment", () => {
     fireEvent.click(await screen.findByTestId("metadata-toggle"));
 
     fireEvent.change(screen.getByTestId("metadata-title-input"), {
+      target: { value: "Refined " },
+    });
+    expect((screen.getByTestId("metadata-title-input") as HTMLInputElement).value).toBe(
+      "Refined ",
+    );
+    fireEvent.change(screen.getByTestId("metadata-title-input"), {
       target: { value: "Refined Title" },
     });
     fireEvent.change(screen.getByTestId("metadata-tag-input"), {

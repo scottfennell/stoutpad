@@ -1153,6 +1153,8 @@ function LoadedNote({
   const [frontmatter, setFrontmatter] = useState<Frontmatter | undefined>(
     initialFrontmatter,
   );
+  const frontmatterRef = useRef(frontmatter);
+  frontmatterRef.current = frontmatter;
   const [body, setBody] = useState(initialBody);
   const bodyRef = useRef(body);
   bodyRef.current = body;
@@ -1167,14 +1169,28 @@ function LoadedNote({
   // Drive the autosave/squash session off the loaded note's full Markdown.
   const onSync = useNoteSync(note.path, note.markdown, { debounceMs, fetchImpl });
   const emitChange = useCallback(
-    (nextFrontmatter: Frontmatter | undefined, nextBody: string) =>
-      onSync(recomposeNote(nextFrontmatter, nextBody)),
+    (nextFrontmatter: Frontmatter | undefined, nextBody: string) => {
+      const normalized = nextFrontmatter
+        ? canonicalFrontmatter({
+            ...nextFrontmatter,
+            title: nextFrontmatter.title ? trimToUndefined(nextFrontmatter.title) : undefined,
+            created: nextFrontmatter.created
+              ? trimToUndefined(nextFrontmatter.created)
+              : undefined,
+            updated: nextFrontmatter.updated
+              ? trimToUndefined(nextFrontmatter.updated)
+              : undefined,
+          })
+        : undefined;
+      onSync(recomposeNote(normalized, nextBody));
+    },
     [onSync],
   );
 
   const updateFrontmatter = useCallback(
     (next: Frontmatter | undefined) => {
       const canonical = canonicalFrontmatter(next);
+      frontmatterRef.current = canonical;
       setFrontmatter(canonical);
       emitChange(canonical, bodyRef.current);
     },
@@ -1184,9 +1200,9 @@ function LoadedNote({
   const handleEditorChange = useCallback(
     (nextBody: string) => {
       setBody(nextBody);
-      emitChange(frontmatter, nextBody);
+      emitChange(frontmatterRef.current, nextBody);
     },
-    [emitChange, frontmatter],
+    [emitChange],
   );
 
   const handleUpload = useCallback(
@@ -1199,14 +1215,14 @@ function LoadedNote({
           // may have edited since it started.
           const next = appendImage(bodyRef.current, path, file.name);
           setBody(next);
-          emitChange(frontmatter, next);
+          emitChange(frontmatterRef.current, next);
           setUploadError(null);
         } catch (err) {
           setUploadError(err instanceof Error ? err.message : String(err));
         }
       })();
     },
-    [emitChange, fetchImpl, frontmatter],
+    [emitChange, fetchImpl],
   );
 
   const handleAddTag = useCallback(() => {
@@ -1272,6 +1288,15 @@ function LoadedNote({
               onChange={(event) =>
                 updateFrontmatter({
                   tags: frontmatter?.tags ?? [],
+                  title: event.target.value === "" ? undefined : event.target.value,
+                  created: frontmatter?.created,
+                  updated: frontmatter?.updated,
+                  extra: frontmatter?.extra,
+                })
+              }
+              onBlur={(event) =>
+                updateFrontmatter({
+                  tags: frontmatter?.tags ?? [],
                   title: trimToUndefined(event.target.value),
                   created: frontmatter?.created,
                   updated: frontmatter?.updated,
@@ -1329,6 +1354,15 @@ function LoadedNote({
                   updateFrontmatter({
                     tags: frontmatter?.tags ?? [],
                     title: frontmatter?.title,
+                    created: event.target.value === "" ? undefined : event.target.value,
+                    updated: frontmatter?.updated,
+                    extra: frontmatter?.extra,
+                  })
+                }
+                onBlur={(event) =>
+                  updateFrontmatter({
+                    tags: frontmatter?.tags ?? [],
+                    title: frontmatter?.title,
                     created: trimToUndefined(event.target.value),
                     updated: frontmatter?.updated,
                     extra: frontmatter?.extra,
@@ -1344,6 +1378,15 @@ function LoadedNote({
                 type="text"
                 value={frontmatter?.updated ?? ""}
                 onChange={(event) =>
+                  updateFrontmatter({
+                    tags: frontmatter?.tags ?? [],
+                    title: frontmatter?.title,
+                    created: frontmatter?.created,
+                    updated: event.target.value === "" ? undefined : event.target.value,
+                    extra: frontmatter?.extra,
+                  })
+                }
+                onBlur={(event) =>
                   updateFrontmatter({
                     tags: frontmatter?.tags ?? [],
                     title: frontmatter?.title,
