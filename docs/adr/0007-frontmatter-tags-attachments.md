@@ -126,3 +126,16 @@ a frontmatter title cannot silently break inbound links or move a note.
   only, so wikilink resolution (ADR 0006) and note identity (ADR 0001) are
   unaffected — adding or changing a `title:` never breaks links or changes a
   note's `path`.
+
+## Amendment — 2026-12-09, issue #16
+
+The center header metadata region is now editable in place (title, tags,
+created, updated) and drives the same autosave/squash sync path as note body
+edits. The edit UX is additive: it does not alter frontmatter parsing or
+serialization contracts from this ADR.
+
+Two invariants are reaffirmed:
+
+- `title` remains a display override only (never identity/wikilink input).
+- unknown scalar frontmatter keys in `extra` remain preserved untouched through
+  header edits.

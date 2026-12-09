@@ -1,4 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+  type TouchEvent,
+  type UIEvent,
+  type WheelEvent,
+} from "react";
 import {
   buildTitleIndex,
   DEFAULT_DEBOUNCE_MS,
@@ -30,6 +40,30 @@ import { postAttachment } from "./attachment-client.js";
 import { getSearch } from "./search-client.js";
 import { postNoteCreate, postNoteMove, postNoteRename } from "./mutation-client.js";
 import type { EditorComponent, WikiLinkContext } from "./editor.js";
+import {
+  AttachIcon,
+  BrandIcon,
+  CalendarIcon,
+  ChevronDownIcon,
+  ChevronRightIcon,
+  ClockIcon,
+  ContextIcon,
+  DetailsIcon,
+  FolderIcon,
+  HomeIcon,
+  LinksIcon,
+  MetadataIcon,
+  MoveIcon,
+  NavigationIcon,
+  NoteIcon,
+  OutlineIcon,
+  PlusIcon,
+  RenameIcon,
+  SearchIcon,
+  SystemIcon,
+  TagIcon,
+  WideIcon,
+} from "./icons.js";
 
 type Fetched =
   | { state: "loading" }
@@ -447,9 +481,13 @@ function NoteTreeItem({
 }) {
   const isSelected = selectedPath === node.path;
   const isRoot = node.path === "";
+  const NodeGlyph = isRoot ? HomeIcon : node.kind === "parent" ? FolderIcon : NoteIcon;
   return (
     <li>
       <span className="tree__row" data-selected={isSelected}>
+        <span className="tree__node-icon" aria-hidden="true">
+          <NodeGlyph size={14} />
+        </span>
         <button
           type="button"
           className="tree__button"
@@ -467,7 +505,7 @@ function NoteTreeItem({
             title="New child note"
             onClick={() => onMutate("create", node)}
           >
-            +
+            <PlusIcon size={13} />
           </button>
           {!isRoot && (
             <>
@@ -478,7 +516,7 @@ function NoteTreeItem({
                 title="Rename note"
                 onClick={() => onMutate("rename", node)}
               >
-                ✎
+                <RenameIcon size={13} />
               </button>
               <button
                 type="button"
@@ -487,7 +525,7 @@ function NoteTreeItem({
                 title="Move note"
                 onClick={() => onMutate("move", node)}
               >
-                ⇄
+                <MoveIcon size={13} />
               </button>
             </>
           )}
@@ -515,7 +553,7 @@ function BrandHeader() {
   return (
     <div className="brand">
       <div className="brand__mark" aria-hidden="true">
-        S
+        <BrandIcon size={18} />
       </div>
       <div>
         <h1 className="brand__name">Stout</h1>
@@ -631,9 +669,7 @@ function NavPanel({
           disabled={root === null}
           onClick={() => root && handleMutate("create", root)}
         >
-          <span className="btn__icon" aria-hidden="true">
-            +
-          </span>
+          <span className="btn__icon" aria-hidden="true"><PlusIcon size={14} /></span>
           New Note
         </button>
       </div>
@@ -731,6 +767,9 @@ function SearchPanel({
         value={query}
         onChange={(event) => setQuery(event.target.value)}
       />
+      <span className="search__icon" aria-hidden="true">
+        <SearchIcon size={14} />
+      </span>
       {result.state === "loading" && (
         <p data-testid="search-status" className="search-meta">
           Searching…
@@ -774,16 +813,24 @@ function SearchPanel({
  */
 function NotePanel({
   result,
+  treeResult,
+  onSelect,
   Editor,
   debounceMs,
   wikiLinks,
   fetchImpl,
+  metadataOpen,
+  onMetadataOpenChange,
 }: {
   result: NoteFetched;
+  treeResult: TreeFetched;
+  onSelect: (path: string) => void;
   Editor: EditorComponent;
   debounceMs?: number;
   wikiLinks?: WikiLinkContext;
   fetchImpl?: typeof fetch;
+  metadataOpen: boolean;
+  onMetadataOpenChange: (open: boolean) => void;
 }) {
   return (
     <section aria-label="Note" className="note-section">
@@ -804,10 +851,14 @@ function NotePanel({
         <LoadedNote
           key={result.note.path}
           note={result.note}
+          treeResult={treeResult}
+          onSelect={onSelect}
           Editor={Editor}
           debounceMs={debounceMs}
           wikiLinks={wikiLinks}
           fetchImpl={fetchImpl}
+          metadataOpen={metadataOpen}
+          onMetadataOpenChange={onMetadataOpenChange}
         />
       )}
     </section>
@@ -832,6 +883,77 @@ function recomposeNote(
   body: string,
 ): string {
   return serializeMarkdown({ frontmatter, blocks: parseMarkdown(body).blocks });
+}
+
+interface BreadcrumbSegment {
+  path: string;
+  label: string;
+  current: boolean;
+}
+
+function ancestryTrail(
+  node: NoteNode,
+  targetPath: string,
+  trail: NoteNode[] = [],
+): NoteNode[] | null {
+  const next = [...trail, node];
+  if (node.path === targetPath) return next;
+  for (const child of node.children) {
+    const found = ancestryTrail(child, targetPath, next);
+    if (found) return found;
+  }
+  return null;
+}
+
+function fallbackBreadcrumbs(path: string): BreadcrumbSegment[] {
+  if (path === "") return [{ path: "", label: "Home", current: true }];
+  const parts = path.split("/").filter((part) => part.length > 0);
+  const segments: BreadcrumbSegment[] = [{ path: "", label: "Home", current: false }];
+  let running = "";
+  for (const part of parts) {
+    running = running === "" ? part : `${running}/${part}`;
+    segments.push({ path: running, label: deriveTitle(part), current: false });
+  }
+  segments[segments.length - 1].current = true;
+  return segments;
+}
+
+function breadcrumbsFor(path: string, treeResult: TreeFetched): BreadcrumbSegment[] {
+  if (treeResult.state !== "ready") return fallbackBreadcrumbs(path);
+  const trail = ancestryTrail(treeResult.tree.root, path);
+  if (trail === null) return fallbackBreadcrumbs(path);
+  return trail.map((node, index) => ({
+    path: node.path,
+    label: node.path === "" ? "Home" : node.title,
+    current: index === trail.length - 1,
+  }));
+}
+
+function normalizeTagInput(value: string): string {
+  return value.trim().replace(/^#+/u, "");
+}
+
+function trimToUndefined(value: string): string | undefined {
+  const trimmed = value.trim();
+  return trimmed === "" ? undefined : trimmed;
+}
+
+function canonicalFrontmatter(frontmatter: Frontmatter | undefined): Frontmatter | undefined {
+  if (frontmatter === undefined) return undefined;
+  const next: Frontmatter = {
+    title: frontmatter.title,
+    tags: [...frontmatter.tags],
+    created: frontmatter.created,
+    updated: frontmatter.updated,
+    extra: frontmatter.extra,
+  };
+  const hasKnown =
+    next.title !== undefined ||
+    next.created !== undefined ||
+    next.updated !== undefined ||
+    next.tags.length > 0;
+  const hasExtra = next.extra !== undefined && Object.keys(next.extra).length > 0;
+  return hasKnown || hasExtra ? next : undefined;
 }
 
 /** The note's display title: its frontmatter `title`, else derived from its path. */
@@ -872,30 +994,80 @@ function fileToBase64(file: File): Promise<string> {
   });
 }
 
-/**
- * The note's metadata header: a mono eyebrow (kind badge + backing file path),
- * the display title, and the tags rendered as chips.
- */
 function NoteHeader({
   title,
   tags,
-  file,
+  breadcrumbs,
+  created,
+  updated,
+  metadataOpen,
+  onToggleMetadata,
+  onSelect,
+  children,
 }: {
   title: string;
   tags: string[];
-  file: string | null;
+  breadcrumbs: BreadcrumbSegment[];
+  created?: string;
+  updated?: string;
+  metadataOpen: boolean;
+  onToggleMetadata: () => void;
+  onSelect: (path: string) => void;
+  children: ReactNode;
 }) {
-  const badge = file?.endsWith("_index.md") ? "SECTION" : "NOTE";
+  const hasDates = created !== undefined || updated !== undefined;
   return (
     <header className="note-header">
-      <div className="note-eyebrow">
-        <span className="note-eyebrow__badge">{badge}</span>
-        {file !== null && (
-          <span className="note-eyebrow__path" data-testid="note-file">
-            {file}
-          </span>
-        )}
+      <div className="note-header__top">
+        <nav aria-label="Breadcrumb" data-testid="note-breadcrumbs" className="breadcrumbs">
+          {breadcrumbs.map((segment, index) => (
+            <span key={segment.path} className="breadcrumbs__segment">
+              {index > 0 && (
+                <span className="breadcrumbs__sep" aria-hidden="true">
+                  <ChevronRightIcon size={12} />
+                </span>
+              )}
+              {segment.current ? (
+                <span aria-current="page" className="breadcrumbs__current">
+                  {index === 0 ? <HomeIcon size={13} className="breadcrumbs__home" /> : null}
+                  {segment.label}
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  className="breadcrumbs__link"
+                  onClick={() => onSelect(segment.path)}
+                >
+                  {index === 0 ? <HomeIcon size={13} className="breadcrumbs__home" /> : null}
+                  {segment.label}
+                </button>
+              )}
+            </span>
+          ))}
+        </nav>
+        <button
+          type="button"
+          className="metadata-toggle"
+          data-testid="metadata-toggle"
+          aria-expanded={metadataOpen}
+          aria-controls="note-metadata-editor"
+          onClick={onToggleMetadata}
+        >
+          <MetadataIcon size={14} />
+          Metadata
+          <ChevronDownIcon size={12} className={metadataOpen ? "is-open" : ""} />
+        </button>
       </div>
+      {hasDates && (
+        <div className="note-dates" data-testid="note-dates">
+          {created !== undefined && (
+            <span className="note-date-pill"><CalendarIcon size={12} />Created: {created}</span>
+          )}
+          {updated !== undefined && (
+            <span className="note-date-pill"><ClockIcon size={12} />Updated: {updated}</span>
+          )}
+        </div>
+      )}
       <h1 data-testid="note-title-heading" className="note-title">
         {title}
       </h1>
@@ -903,11 +1075,12 @@ function NoteHeader({
         <div data-testid="note-tags" className="note-tags">
           {tags.map((tag) => (
             <span key={tag} data-testid="note-tag" className="tag-chip">
-              #{tag}
+              <TagIcon size={12} />#{tag}
             </span>
           ))}
         </div>
       )}
+      {metadataOpen && children}
     </header>
   );
 }
@@ -923,6 +1096,7 @@ function AttachmentUpload({
   return (
     <div className="note-toolbar">
       <label className="attach">
+        <AttachIcon size={13} />
         Attach image
         <input
           type="file"
@@ -953,39 +1127,66 @@ function AttachmentUpload({
  */
 function LoadedNote({
   note,
+  treeResult,
+  onSelect,
   Editor,
   debounceMs,
   wikiLinks,
   fetchImpl,
+  metadataOpen,
+  onMetadataOpenChange,
 }: {
   note: NoteContentResponse;
+  treeResult: TreeFetched;
+  onSelect: (path: string) => void;
   Editor: EditorComponent;
   debounceMs?: number;
   wikiLinks?: WikiLinkContext;
   fetchImpl?: typeof fetch;
+  metadataOpen: boolean;
+  onMetadataOpenChange: (open: boolean) => void;
 }) {
-  const { frontmatter, body: initialBody } = useMemo(
+  const { frontmatter: initialFrontmatter, body: initialBody } = useMemo(
     () => splitFrontmatter(note.markdown),
     [note.markdown],
+  );
+  const [frontmatter, setFrontmatter] = useState<Frontmatter | undefined>(
+    initialFrontmatter,
   );
   const [body, setBody] = useState(initialBody);
   const bodyRef = useRef(body);
   bodyRef.current = body;
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [tagInput, setTagInput] = useState("");
+
+  const breadcrumbs = useMemo(
+    () => breadcrumbsFor(note.path, treeResult),
+    [note.path, treeResult],
+  );
 
   // Drive the autosave/squash session off the loaded note's full Markdown.
   const onSync = useNoteSync(note.path, note.markdown, { debounceMs, fetchImpl });
   const emitChange = useCallback(
-    (nextBody: string) => onSync(recomposeNote(frontmatter, nextBody)),
-    [onSync, frontmatter],
+    (nextFrontmatter: Frontmatter | undefined, nextBody: string) =>
+      onSync(recomposeNote(nextFrontmatter, nextBody)),
+    [onSync],
+  );
+
+  const updateFrontmatter = useCallback(
+    (next: Frontmatter | undefined) => {
+      const canonical = canonicalFrontmatter(next);
+      setFrontmatter(canonical);
+      emitChange(canonical, bodyRef.current);
+    },
+    [emitChange],
   );
 
   const handleEditorChange = useCallback(
     (nextBody: string) => {
       setBody(nextBody);
-      emitChange(nextBody);
+      emitChange(frontmatter, nextBody);
     },
-    [emitChange],
+    [emitChange, frontmatter],
   );
 
   const handleUpload = useCallback(
@@ -998,14 +1199,46 @@ function LoadedNote({
           // may have edited since it started.
           const next = appendImage(bodyRef.current, path, file.name);
           setBody(next);
-          emitChange(next);
+          emitChange(frontmatter, next);
           setUploadError(null);
         } catch (err) {
           setUploadError(err instanceof Error ? err.message : String(err));
         }
       })();
     },
-    [emitChange, fetchImpl],
+    [emitChange, fetchImpl, frontmatter],
+  );
+
+  const handleAddTag = useCallback(() => {
+    const tag = normalizeTagInput(tagInput);
+    if (tag === "") return;
+    const existing = frontmatter?.tags ?? [];
+    if (existing.includes(tag)) {
+      setTagInput("");
+      return;
+    }
+    updateFrontmatter({
+      tags: [...existing, tag],
+      title: frontmatter?.title,
+      created: frontmatter?.created,
+      updated: frontmatter?.updated,
+      extra: frontmatter?.extra,
+    });
+    setTagInput("");
+  }, [tagInput, frontmatter, updateFrontmatter]);
+
+  const removeTag = useCallback(
+    (tag: string) => {
+      const existing = (frontmatter?.tags ?? []).filter((item) => item !== tag);
+      updateFrontmatter({
+        tags: existing,
+        title: frontmatter?.title,
+        created: frontmatter?.created,
+        updated: frontmatter?.updated,
+        extra: frontmatter?.extra,
+      });
+    },
+    [frontmatter, updateFrontmatter],
   );
 
   return (
@@ -1013,8 +1246,117 @@ function LoadedNote({
       <NoteHeader
         title={displayTitle(note.path, frontmatter)}
         tags={frontmatter?.tags ?? []}
-        file={note.file}
-      />
+        breadcrumbs={breadcrumbs}
+        created={frontmatter?.created}
+        updated={frontmatter?.updated}
+        metadataOpen={metadataOpen}
+        onToggleMetadata={() => onMetadataOpenChange(!metadataOpen)}
+        onSelect={onSelect}
+      >
+        <section
+          id="note-metadata-editor"
+          data-testid="note-metadata-editor"
+          className="metadata-editor"
+          onKeyDown={(event) => {
+            if (event.key === "Escape") onMetadataOpenChange(false);
+          }}
+        >
+          <div className="metadata-field">
+            <label htmlFor="metadata-title-input">Title</label>
+            <input
+              id="metadata-title-input"
+              data-testid="metadata-title-input"
+              aria-label="Title"
+              type="text"
+              value={frontmatter?.title ?? ""}
+              onChange={(event) =>
+                updateFrontmatter({
+                  tags: frontmatter?.tags ?? [],
+                  title: trimToUndefined(event.target.value),
+                  created: frontmatter?.created,
+                  updated: frontmatter?.updated,
+                  extra: frontmatter?.extra,
+                })
+              }
+            />
+          </div>
+
+          <div className="metadata-field" data-testid="metadata-tags-editor">
+            <label>Tags</label>
+            <div className="metadata-tags-list">
+              {(frontmatter?.tags ?? []).map((tag) => (
+                <span key={tag} className="tag-chip tag-chip--editable">
+                  <TagIcon size={12} />#{tag}
+                  <button
+                    type="button"
+                    className="metadata-tag-remove"
+                    aria-label={`Remove tag ${tag}`}
+                    onClick={() => removeTag(tag)}
+                  >
+                    ×
+                  </button>
+                </span>
+              ))}
+            </div>
+            <div className="metadata-tag-input-row">
+              <input
+                type="text"
+                data-testid="metadata-tag-input"
+                value={tagInput}
+                onChange={(event) => setTagInput(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    handleAddTag();
+                  }
+                }}
+              />
+              <button type="button" className="btn metadata-add-tag" onClick={handleAddTag}>
+                Add
+              </button>
+            </div>
+          </div>
+
+          <div className="metadata-grid">
+            <div className="metadata-field">
+              <label htmlFor="metadata-created-input">Created</label>
+              <input
+                id="metadata-created-input"
+                data-testid="metadata-created-input"
+                type="text"
+                value={frontmatter?.created ?? ""}
+                onChange={(event) =>
+                  updateFrontmatter({
+                    tags: frontmatter?.tags ?? [],
+                    title: frontmatter?.title,
+                    created: trimToUndefined(event.target.value),
+                    updated: frontmatter?.updated,
+                    extra: frontmatter?.extra,
+                  })
+                }
+              />
+            </div>
+            <div className="metadata-field">
+              <label htmlFor="metadata-updated-input">Updated</label>
+              <input
+                id="metadata-updated-input"
+                data-testid="metadata-updated-input"
+                type="text"
+                value={frontmatter?.updated ?? ""}
+                onChange={(event) =>
+                  updateFrontmatter({
+                    tags: frontmatter?.tags ?? [],
+                    title: frontmatter?.title,
+                    created: frontmatter?.created,
+                    updated: trimToUndefined(event.target.value),
+                    extra: frontmatter?.extra,
+                  })
+                }
+              />
+            </div>
+          </div>
+        </section>
+      </NoteHeader>
       <AttachmentUpload onUpload={handleUpload} error={uploadError} />
       <div className="editor-article">
         <Editor markdown={body} onChange={handleEditorChange} wikiLinks={wikiLinks} />
@@ -1086,7 +1428,7 @@ function DetailsSection({
 }) {
   return (
     <section aria-label="Details" className="utility-section">
-      <h3 className="utility-section__heading">Details</h3>
+      <h3 className="utility-section__heading"><DetailsIcon size={13} />Details</h3>
       <div>
         <Detail label="Identity" value={selected === "" ? "(root)" : selected} />
         <Detail label="File" value={node?.file ?? "—"} />
@@ -1103,7 +1445,7 @@ function DetailsSection({
 function OutlineSection({ outline }: { outline: OutlineEntry[] }) {
   return (
     <section aria-label="Outline" className="utility-section">
-      <h3 className="utility-section__heading">Outline</h3>
+      <h3 className="utility-section__heading"><OutlineIcon size={13} />Outline</h3>
       {outline.length === 0 ? (
         <p className="utility-empty">No headings yet.</p>
       ) : (
@@ -1145,7 +1487,7 @@ function LinksSection({
     outbound.length === 0 && backlinks.length === 0 && broken.length === 0;
   return (
     <section aria-label="Links" className="utility-section">
-      <h3 className="utility-section__heading">Links</h3>
+      <h3 className="utility-section__heading"><LinksIcon size={13} />Links</h3>
       {empty && <p className="utility-empty">No links to or from this note.</p>}
       {backlinks.length > 0 && (
         <>
@@ -1220,7 +1562,7 @@ function LinksSection({
 function HealthSection({ health }: { health: Fetched }) {
   return (
     <section aria-label="System" className="utility-section">
-      <h3 className="utility-section__heading">System</h3>
+      <h3 className="utility-section__heading"><SystemIcon size={13} />System</h3>
       {health.state === "loading" && <p className="utility-empty">Checking health…</p>}
       {health.state === "error" && (
         <p role="alert" className="alert">
@@ -1301,7 +1643,7 @@ function UtilityPanel({
       data-testid="utility-panel"
       aria-label="Note context"
     >
-      <div className="utility__header">Context</div>
+      <div className="utility__header"><ContextIcon size={13} />Context</div>
       <div className="panel__scroll">
         <div className="utility__body">
           {selected === null ? (
@@ -1378,6 +1720,16 @@ function readWorkspace(): WorkspacePreferences {
   } catch { return defaultWorkspace; }
 }
 
+// Deliberate pull-to-reveal threshold for the expanded metadata editor.
+// From the top edge (`scrollTop <= 1`), open only after either:
+// - at least 2 distinct upward wheel impulses, OR
+// - at least 160px accumulated upward pull,
+// within a rolling 1000ms window.
+const METADATA_REVEAL_WINDOW_MS = 1000;
+const METADATA_REVEAL_MIN_WHEEL_IMPULSES = 2;
+const METADATA_REVEAL_MIN_DELTA = 160;
+const METADATA_COLLAPSE_SCROLL_TOP = 48;
+
 export interface AppProps {
   /** Swappable editor seam; defaults to the TipTap implementation. */
   Editor?: EditorComponent;
@@ -1424,6 +1776,14 @@ export function App({
   const health = useHealth(fetchImpl);
   const [selected, setSelected] = useState<string | null>(null);
   const [mobilePane, setMobilePane] = useState<MobilePane>("editor");
+  const [metadataOpen, setMetadataOpen] = useState(false);
+  const revealStateRef = useRef({
+    impulses: 0,
+    delta: 0,
+    windowStart: 0,
+    lastTouchY: 0,
+    touchFromTop: false,
+  });
   // The note tree is fetched once here and shared by the nav (rendering), the
   // editor (wikilink resolution), and the utilities panel (details + link titles).
   // Bumping the token refetches the tree and link graph after a mutation.
@@ -1438,7 +1798,88 @@ export function App({
   const selectNote = useCallback((path: string) => {
     setSelected(path);
     setMobilePane("editor");
+    setMetadataOpen(false);
   }, []);
+
+  const resetRevealState = useCallback(() => {
+    revealStateRef.current.impulses = 0;
+    revealStateRef.current.delta = 0;
+    revealStateRef.current.windowStart = 0;
+  }, []);
+
+  const activeFocusInsideMetadata = useCallback((): boolean => {
+    if (!(document.activeElement instanceof HTMLElement)) return false;
+    return document.activeElement.closest("#note-metadata-editor") !== null;
+  }, []);
+
+  const openByRevealEffort = useCallback(
+    (upwardDelta: number, countImpulse: boolean) => {
+      const now = Date.now();
+      const state = revealStateRef.current;
+      if (state.windowStart === 0 || now - state.windowStart > METADATA_REVEAL_WINDOW_MS) {
+        state.windowStart = now;
+        state.impulses = 0;
+        state.delta = 0;
+      }
+      if (countImpulse) state.impulses += 1;
+      state.delta += upwardDelta;
+      if (
+        state.impulses >= METADATA_REVEAL_MIN_WHEEL_IMPULSES ||
+        state.delta >= METADATA_REVEAL_MIN_DELTA
+      ) {
+        setMetadataOpen(true);
+        resetRevealState();
+      }
+    },
+    [resetRevealState],
+  );
+
+  const onEditorScroll = useCallback(
+    (event: UIEvent<HTMLDivElement>) => {
+      if (!metadataOpen) return;
+      const scrollTop = event.currentTarget.scrollTop;
+      if (scrollTop > METADATA_COLLAPSE_SCROLL_TOP && !activeFocusInsideMetadata()) {
+        setMetadataOpen(false);
+      }
+    },
+    [activeFocusInsideMetadata, metadataOpen],
+  );
+
+  const onEditorWheel = useCallback(
+    (event: WheelEvent<HTMLDivElement>) => {
+      const scrollTop = event.currentTarget.scrollTop;
+      if (event.deltaY > 0) {
+        resetRevealState();
+        return;
+      }
+      if (scrollTop <= 1) {
+        openByRevealEffort(Math.abs(event.deltaY), true);
+      }
+    },
+    [openByRevealEffort, resetRevealState],
+  );
+
+  const onEditorTouchStart = useCallback((event: TouchEvent<HTMLDivElement>) => {
+    const state = revealStateRef.current;
+    state.lastTouchY = event.touches[0]?.clientY ?? 0;
+    state.touchFromTop = event.currentTarget.scrollTop <= 1;
+  }, []);
+
+  const onEditorTouchMove = useCallback(
+    (event: TouchEvent<HTMLDivElement>) => {
+      const state = revealStateRef.current;
+      if (!state.touchFromTop) return;
+      const currentY = event.touches[0]?.clientY ?? state.lastTouchY;
+      const pullDown = currentY - state.lastTouchY;
+      state.lastTouchY = currentY;
+      if (pullDown <= 0) {
+        resetRevealState();
+        return;
+      }
+      openByRevealEffort(pullDown, false);
+    },
+    [openByRevealEffort, resetRevealState],
+  );
 
   // Non-blocking conflict notifications. The toast list lives here so a conflict
   // copy created by a background sync surfaces over the whole workspace without
@@ -1472,13 +1913,13 @@ export function App({
         <div role="group" aria-label="Workspace layout" className="workspace-controls">
           <button type="button" className="btn btn--layout desktop-control" aria-pressed={workspace.navigation}
             aria-controls="workspace-navigation" onClick={() => toggleWorkspace("navigation")}>
-            <span aria-hidden="true">▤</span> Navigation
+            <NavigationIcon size={13} /> Navigation
           </button>
           <button type="button" className="btn btn--layout" aria-pressed={workspace.wide}
-            onClick={() => toggleWorkspace("wide")}><span aria-hidden="true">↔</span> Wide note</button>
+            onClick={() => toggleWorkspace("wide")}><WideIcon size={13} /> Wide note</button>
           <button type="button" className="btn btn--layout desktop-control" aria-pressed={workspace.context}
             aria-controls="workspace-context" onClick={() => toggleWorkspace("context")}>
-            <span aria-hidden="true">☷</span> Context
+            <ContextIcon size={13} /> Context
           </button>
         </div>
       </header>
@@ -1496,13 +1937,23 @@ export function App({
           data-testid="editor-panel"
           aria-label="Editor"
         >
-          <div className="panel__scroll">
+          <div
+            className="panel__scroll"
+            onWheel={onEditorWheel}
+            onScroll={onEditorScroll}
+            onTouchStart={onEditorTouchStart}
+            onTouchMove={onEditorTouchMove}
+          >
             <NotePanel
               result={noteResult}
+              treeResult={treeResult}
+              onSelect={selectNote}
               Editor={Editor}
               debounceMs={debounceMs}
               wikiLinks={wikiLinks}
               fetchImpl={fetchImpl}
+              metadataOpen={metadataOpen}
+              onMetadataOpenChange={setMetadataOpen}
             />
           </div>
         </main>
