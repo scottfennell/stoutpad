@@ -1371,4 +1371,23 @@ describe("App journal calendar", () => {
     expect(calendar().getByTestId("journal-month").textContent).toBe("January 2027");
     expect(calendar().getByRole("button", { name: "January 15, 2027" })).toBeTruthy();
   });
+
+  it("does not create a day while the note tree is unavailable", async () => {
+    useToday();
+    stubRoutes({
+      [HEALTH_PATH]: { body: health },
+      [TREE_PATH]: { status: 500, body: { error: "boom" } },
+    });
+    render(<App Editor={FakeEditor} />);
+    await screen.findByRole("region", { name: "Journal" });
+
+    fireEvent.click(calendar().getByRole("button", { name: "December 11, 2026" }));
+
+    await waitFor(() =>
+      expect(screen.getByTestId("journal-error").textContent).toContain("note tree"),
+    );
+    // The tree is what tells us whether the day already exists, so no create
+    // request may be sent without it.
+    expect(postBodies(NOTE_CREATE_PATH)).toEqual([]);
+  });
 });

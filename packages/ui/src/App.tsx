@@ -1898,10 +1898,21 @@ export function App({
         selectNote(path);
         return;
       }
+      if (root === null) {
+        // Without the tree we cannot tell whether the day already exists, so
+        // asking the server to create it could duplicate an existing note.
+        // Ask for a retry instead of guessing.
+        setJournalError(
+          treeResult.state === "error"
+            ? "The note tree could not be loaded — the journal needs it to open a day."
+            : "Loading notes — pick the day again in a moment.",
+        );
+        return;
+      }
       journalPending.current.add(dateKey);
       try {
         let parent: string = JOURNAL_FOLDER;
-        if (root !== null && findNode(root, parent) === null) {
+        if (findNode(root, parent) === null) {
           const folder = await postNoteCreate("", parent, fetchImpl);
           parent = folder.path;
         }
