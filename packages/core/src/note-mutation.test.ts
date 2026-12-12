@@ -79,6 +79,14 @@ describe("planCreateNote", () => {
     expect(projects.children.map((c) => c.path)).toEqual(["projects/first-idea"]);
   });
 
+  it("writes the supplied content instead of the derived title heading", () => {
+    const start = files("_index.md");
+    const content = "---\ntitle: Custom\n---\n\n# Custom\n";
+    const plan = planCreateNote(start, "", "Custom", { content });
+
+    expect(plan.creates).toEqual([{ path: "custom.md", content }]);
+  });
+
   it("adds a second child without re-promoting an existing parent", () => {
     const start = files("_index.md", "projects/_index.md", "projects/a.md");
     const plan = planCreateNote(start, "projects", "B");
@@ -300,6 +308,16 @@ describe("createNote / renameNote / moveNote (compositions over the seam)", () =
     expect(engine.files.has("projects.md")).toBe(false);
     expect(engine.files.get("projects/idea-one.md")).toBe("# Idea One\n");
     expect(engine.commits).toHaveLength(1);
+  });
+
+  it("createNote writes the supplied content, and the default when omitted", async () => {
+    const engine = new InMemoryMutatingEngine({ "_index.md": "# Home\n" });
+
+    await createNote(engine, "", "Plain");
+    await createNote(engine, "", "Seeded", { content: "# Seeded body\n" });
+
+    expect(engine.files.get("plain.md")).toBe("# Plain\n");
+    expect(engine.files.get("seeded.md")).toBe("# Seeded body\n");
   });
 
   it("renameNote moves a parent's whole subtree", async () => {

@@ -102,6 +102,12 @@ export interface NoteCreateRequest {
   parent: string;
   /** Human-friendly name for the new note (slugified into the file name). */
   name: string;
+  /**
+   * Optional initial Markdown for the new note. When omitted the note starts
+   * as `# <derived title>` (unchanged behavior); the journal uses it to seed a
+   * daily note with a readable title and frontmatter.
+   */
+  content?: string;
 }
 
 /** Request body of `POST /api/note/rename`. */

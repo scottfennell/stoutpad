@@ -124,8 +124,13 @@ export async function startLocalWorkspace(
       if (request.action === "squash") reindexNote(request.path);
       return response;
     },
-    createNote: async (parent, name) => {
-      const created = await createNote(engine, parent, name);
+    createNote: async (parent, name, content) => {
+      const created = await createNote(
+        engine,
+        parent,
+        name,
+        content === undefined ? undefined : { content },
+      );
       reindexNote(created.path);
       return created;
     },

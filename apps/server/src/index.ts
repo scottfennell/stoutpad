@@ -103,8 +103,13 @@ async function main(): Promise<void> {
       if (request.action === "squash") reindexNote(request.path);
       return response;
     },
-    createNote: async (parent, name) => {
-      const created = await createNote(gitEngine, parent, name);
+    createNote: async (parent, name, content) => {
+      const created = await createNote(
+        gitEngine,
+        parent,
+        name,
+        content === undefined ? undefined : { content },
+      );
       reindexNote(created.path);
       return created;
     },

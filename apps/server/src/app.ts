@@ -69,7 +69,11 @@ export interface AppDeps {
    * parent from a leaf if needed), returning the new note's identity. Injected so
    * HTTP behavior is tested without a real repo. Omit to skip the endpoint.
    */
-  createNote?: (parent: string, name: string) => Promise<NoteMutationResponse>;
+  createNote?: (
+    parent: string,
+    name: string,
+    content?: string,
+  ) => Promise<NoteMutationResponse>;
   /**
    * Rename a note in place (moving its whole subtree if it is a parent),
    * returning the note's new identity. Omit to skip the endpoint.
@@ -271,7 +275,17 @@ export function createApp(deps: AppDeps): Express {
         res.status(400).json({ error: "name (non-empty string) is required" });
         return;
       }
-      await respondMutation(res, () => createNote(parent, body.name as string));
+      if (body.content !== undefined && typeof body.content !== "string") {
+        res.status(400).json({ error: "content must be a string when provided" });
+        return;
+      }
+      // `content` is optional: absent ⇒ the planner's default `# <title>` body.
+      const content = body.content;
+      await respondMutation(res, () =>
+        content === undefined
+          ? createNote(parent, body.name as string)
+          : createNote(parent, body.name as string, content),
+      );
     });
   }
 
