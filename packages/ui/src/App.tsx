@@ -14,10 +14,15 @@ import {
   DEFAULT_DEBOUNCE_MS,
   deriveTitle,
   HEALTH_PATH,
+  JOURNAL_FOLDER,
+  journalMonthStart,
+  journalNoteContent,
+  journalNotePath,
   LINKS_PATH,
   NOTE_PATH,
   NoteSync,
   parseInline,
+  parseJournalDateKey,
   parseMarkdown,
   resolveTitle,
   serializeMarkdown,
@@ -39,6 +44,7 @@ import { ConflictToasts, useConflictNotifications } from "./conflict-toast.js";
 import { postAttachment } from "./attachment-client.js";
 import { getSearch } from "./search-client.js";
 import { postNoteCreate, postNoteMove, postNoteRename } from "./mutation-client.js";
+import { JournalCalendar } from "./journal-calendar.js";
 import type { EditorComponent, WikiLinkContext } from "./editor.js";
 import {
   AttachIcon,
@@ -1647,6 +1653,7 @@ function UtilityPanel({
   linkGraph,
   onSelect,
   health,
+  journal,
 }: {
   selected: string | null;
   noteResult: NoteFetched;
@@ -1654,6 +1661,14 @@ function UtilityPanel({
   linkGraph: LinkGraph;
   onSelect: (path: string) => void;
   health: Fetched;
+  journal: {
+    month: Date;
+    today: Date;
+    selectedKey: string | null;
+    error: string | null;
+    onPick: (dateKey: string) => void;
+    onMonthChange: (month: Date) => void;
+  };
 }) {
   const root = treeResult.state === "ready" ? treeResult.tree.root : null;
   const node = root !== null && selected !== null ? findNode(root, selected) : null;
@@ -1689,6 +1704,18 @@ function UtilityPanel({
       <div className="utility__header"><ContextIcon size={13} />Context</div>
       <div className="panel__scroll">
         <div className="utility__body">
+          <JournalCalendar
+            month={journal.month}
+            today={journal.today}
+            selectedKey={journal.selectedKey}
+            onPick={journal.onPick}
+            onMonthChange={journal.onMonthChange}
+          />
+          {journal.error !== null && (
+            <p className="utility-error" data-testid="journal-error">
+              {journal.error}
+            </p>
+          )}
           {selected === null ? (
             <p className="utility-empty" data-testid="utility-empty">
               Open a note to see its context.
@@ -1843,6 +1870,97 @@ export function App({
     setMobilePane("editor");
     setMetadataOpen(false);
   }, []);
+
+  // Journal calendar. The day → daily-note identity rule lives in
+  // `@stout/core` (`core/journal`): a day is `journal/<YYYY-MM-DD>`. Picking a
+  // day opens that note, creating it — and the `journal` folder that holds it —
+  // when it does not exist yet. The folder and the day are created through the
+  // ordinary note-mutation seam, so the daily note is a normal note: editable,
+  // synced, and linkable like any other.
+  const [journalToday] = useState(() => new Date());
+  const [journalMonth, setJournalMonth] = useState(() => journalMonthStart(new Date()));
+  const [journalKey, setJournalKey] = useState<string | null>(null);
+  const [journalError, setJournalError] = useState<string | null>(null);
+  // Days already being created, so a double click cannot create two notes.
+  const journalPending = useRef(new Set<string>());
+  // Day paths this session has created, so a re-pick before the tree reload
+  // lands opens the existing note instead of posting a second create.
+  const journalCreated = useRef(new Set<string>());
+
+  const openJournalDay = useCallback(
+    async (dateKey: string): Promise<void> => {
+      setJournalKey(dateKey);
+      setJournalError(null);
+      if (journalPending.current.has(dateKey)) return;
+      const root = treeResult.state === "ready" ? treeResult.tree.root : null;
+      const path = journalNotePath(dateKey);
+      if (journalCreated.current.has(path) || (root !== null && findNode(root, path) !== null)) {
+        selectNote(path);
+        return;
+      }
+      if (root === null) {
+        // Without the tree we cannot tell whether the day already exists, so
+        // asking the server to create it could duplicate an existing note.
+        // Ask for a retry instead of guessing.
+        setJournalError(
+          treeResult.state === "error"
+            ? "The note tree could not be loaded — the journal needs it to open a day."
+            : "Loading notes — pick the day again in a moment.",
+        );
+        return;
+      }
+      journalPending.current.add(dateKey);
+      try {
+        let parent: string = JOURNAL_FOLDER;
+        if (findNode(root, parent) === null) {
+          const folder = await postNoteCreate("", parent, fetchImpl);
+          parent = folder.path;
+        }
+        const created = await postNoteCreate(
+          parent,
+          dateKey,
+          fetchImpl,
+          journalNoteContent(dateKey),
+        );
+        journalCreated.current.add(created.path);
+        selectNote(created.path);
+        reloadTree();
+      } catch (err: unknown) {
+        // Another client (or an earlier session) may have created the day
+        // already: the server rejects the duplicate, so open it instead.
+        const message = err instanceof Error ? err.message : String(err);
+        if (/already exists/u.test(message)) {
+          journalCreated.current.add(path);
+          selectNote(path);
+          reloadTree();
+        } else {
+          setJournalError(message);
+        }
+      } finally {
+        journalPending.current.delete(dateKey);
+      }
+    },
+    [fetchImpl, reloadTree, selectNote, treeResult],
+  );
+
+  // Opening a daily note from anywhere else (the tree, a search hit, a wikilink)
+  // highlights its day and scrolls the calendar to that month.
+  useEffect(() => {
+    if (selected === null) return;
+    const prefix = `${JOURNAL_FOLDER}/`;
+    if (!selected.startsWith(prefix)) return;
+    const key = selected.slice(prefix.length);
+    const parsed = parseJournalDateKey(key);
+    if (parsed === null) return;
+    setJournalKey(key);
+    setJournalMonth((current) =>
+      current.getFullYear() === parsed.year &&
+      current.getMonth() === parsed.month - 1
+        ? current
+        : new Date(parsed.year, parsed.month - 1, 1),
+    );
+  }, [selected]);
+
 
   const resetRevealState = useCallback(() => {
     revealStateRef.current.impulses = 0;
@@ -2007,6 +2125,16 @@ export function App({
           linkGraph={linkGraph}
           onSelect={selectNote}
           health={health}
+          journal={{
+            month: journalMonth,
+            today: journalToday,
+            selectedKey: journalKey,
+            error: journalError,
+            onPick: (dateKey: string) => {
+              void openJournalDay(dateKey);
+            },
+            onMonthChange: setJournalMonth,
+          }}
         />
       </div>
       <MobileTabs pane={mobilePane} onPane={setMobilePane} />

@@ -12,7 +12,9 @@
  * `core/wikilink` title resolver + link graph (`GET /api/links`), the
  * `core/attachment` embedded-media contract (`POST /api/attachment`), the
  * pure `core/search-index` core (chunking, the Embedder/VectorStore seams,
- * cosine ranking + keyword fallback) behind `GET /api/search`, and the
+ * cosine ranking + keyword fallback) behind `GET /api/search`, the pure
+ * `core/journal` daily-note identity rule (the calendar day → note path mapping
+ * and the month grid the journal calendar renders), and the
  * local-first desktop seams: `core/token-store` (the secret-at-rest TokenStore +
  * SecureStorage/SecureFilePorts seams) and `core/hub-sync` (the pure
  * clone-then-sync orchestrator + token-in-URL credential maths), plus
@@ -34,6 +36,7 @@ export * from "./conflict.js";
 export * from "./wikilink.js";
 export * from "./attachment.js";
 export * from "./search-index.js";
+export * from "./journal.js";
 export * from "./token-store.js";
 export * from "./hub-sync.js";
 export * from "./remote-sync.js";

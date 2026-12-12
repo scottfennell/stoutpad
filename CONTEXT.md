@@ -67,6 +67,17 @@ loses its last child becomes a leaf again) but never applies to the repository
 root, which is always a parent. Promotion and collapse are exact inverses,
 computed by the **note mutation** planner.
 
+### Journal daily note
+
+The note for one calendar day, a **leaf note** at `journal/<YYYY-MM-DD>` under the
+`journal` **parent note** (created on first use, which **promotes** it). The key is
+the day in the user's **local** time zone, so one date always maps to exactly one
+note: picking a day in the **journal calendar** (in the **contextual utilities
+panel**) opens it, creating it first — seeded with a `title`/`created`/`updated`
+**frontmatter** and a matching heading — when absent, and never creates a
+duplicate. It is otherwise an ordinary note: editable, autosaved, linkable,
+searchable. The identity rule and month grid live in `core/journal`.
+
 ### `_index.md`
 
 The conventional file name that makes a directory a parent note and holds that

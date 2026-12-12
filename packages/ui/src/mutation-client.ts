@@ -54,13 +54,20 @@ async function errorMessage(res: Response): Promise<string> {
   return `HTTP ${res.status}`;
 }
 
-/** Create a new leaf note named `name` under `parent` (root is `""`). */
+/**
+ * Create a new leaf note named `name` under `parent` (root is `""`). The
+ * optional `content` seeds the note's Markdown; omitted, the server writes its
+ * default `# <title>` body.
+ */
 export function postNoteCreate(
   parent: string,
   name: string,
   fetchImpl: typeof fetch = fetch,
+  content?: string,
 ): Promise<NoteMutationResponse> {
-  return postMutation(NOTE_CREATE_PATH, { parent, name }, fetchImpl);
+  const body: NoteCreateRequest =
+    content === undefined ? { parent, name } : { parent, name, content };
+  return postMutation(NOTE_CREATE_PATH, body, fetchImpl);
 }
 
 /** Rename the note at `path` in place (whole subtree for a parent). */

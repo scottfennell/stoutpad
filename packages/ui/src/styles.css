@@ -977,6 +977,102 @@ body {
   font-size: 13px;
 }
 
+/* Journal calendar (issue #19) */
+.journal {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.journal__title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: var(--text-label-sm);
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-on-surface-variant);
+}
+.journal__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.journal__month {
+  font-family: var(--font-mono);
+  font-size: var(--text-label-sm);
+  letter-spacing: 0.06em;
+  color: var(--color-on-surface-variant);
+}
+.journal__nav {
+  width: 24px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--color-outline-variant);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-container);
+  color: var(--color-tertiary);
+  cursor: pointer;
+  line-height: 1;
+}
+.journal__nav:hover {
+  background: var(--color-surface-container-high);
+}
+.journal__weekdays,
+.journal__grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 2px;
+}
+.journal__weekday {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  text-align: center;
+  color: var(--color-on-surface-variant);
+  opacity: 0.7;
+}
+.journal__day {
+  aspect-ratio: 1 / 1;
+  min-height: 24px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-on-surface);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  cursor: pointer;
+}
+.journal__day:hover {
+  background: var(--color-surface-container-high);
+}
+.journal__day--outside {
+  color: var(--color-on-surface-variant);
+  opacity: 0.4;
+}
+.journal__day--today {
+  border-color: var(--color-tertiary-container);
+  color: var(--color-tertiary);
+}
+.journal__day--selected {
+  background: var(--color-tertiary-container);
+  border-color: var(--color-tertiary-container);
+  color: var(--color-on-tertiary-container);
+}
+.journal__day--selected:hover {
+  background: var(--color-tertiary-container);
+}
+.utility-error {
+  margin: 0;
+  font-size: 12px;
+  color: var(--color-error);
+}
+
 /* Details list */
 .detail-row {
   display: flex;

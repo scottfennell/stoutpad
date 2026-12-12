@@ -127,3 +127,13 @@ Several things need deciding:
 - **One working tree, serialized.** Like the wip lifecycle (ADR 0004), mutations
   operate on the single shared clone checked out to `main`; concurrent structural
   edits serialize through it. Acceptable for the desktop target now.
+
+## Amendment — 2026-12-12, issue #19 (journal notes)
+
+`NoteCreateRequest` gained an **optional** `content` field, forwarded by
+`POST /api/note/create` to the planner's existing `options.content`. Omitted, the
+create is unchanged (`# <derived title>`); a non-string value is a 400. The
+journal calendar uses it to seed a daily note with readable frontmatter and
+heading (ADR 0013). The calendar also relies on the leaf→parent transition: the
+first day created under a freshly created `journal` leaf **promotes** it to
+`journal/_index.md`, with no special case.

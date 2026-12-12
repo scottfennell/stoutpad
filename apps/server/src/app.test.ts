@@ -450,6 +450,55 @@ describe("note create round-trip", () => {
     expect(calls).toEqual([{ parent: "projects", name: "Ideas" }]);
   });
 
+  it("passes optional content through to the creator", async () => {
+    const calls: unknown[][] = [];
+    const app = createApp({
+      getHealth: async () => okHealth,
+      createNote: async (...args) => {
+        calls.push(args);
+        return { path: "journal/2026-12-11", file: "journal/2026-12-11.md" };
+      },
+    });
+
+    const res = await request(app)
+      .post(NOTE_CREATE_PATH)
+      .send({ parent: "journal", name: "2026-12-11", content: "# December 11, 2026\n" });
+
+    expect(res.status).toBe(200);
+    expect(calls).toEqual([["journal", "2026-12-11", "# December 11, 2026\n"]]);
+  });
+
+  it("does not pass content when it is omitted (unchanged behavior)", async () => {
+    const calls: unknown[][] = [];
+    const app = createApp({
+      getHealth: async () => okHealth,
+      createNote: async (...args) => {
+        calls.push(args);
+        return { path: "ideas", file: "ideas.md" };
+      },
+    });
+
+    await request(app).post(NOTE_CREATE_PATH).send({ parent: "", name: "Ideas" });
+
+    expect(calls).toEqual([["", "Ideas"]]);
+  });
+
+  it("returns 400 when content is not a string", async () => {
+    const app = createApp({
+      getHealth: async () => okHealth,
+      createNote: async () => {
+        throw new Error("must not be called");
+      },
+    });
+
+    const res = await request(app)
+      .post(NOTE_CREATE_PATH)
+      .send({ parent: "", name: "Ideas", content: 42 });
+
+    expect(res.status).toBe(400);
+    expect(res.body.error).toContain("content");
+  });
+
   it("treats a missing parent as the root note", async () => {
     let seenParent: string | undefined;
     const app = createApp({

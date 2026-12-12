@@ -1169,3 +1169,225 @@ describe("workspace preferences", () => {
     expect(screen.getByRole("button", { name: "Context" }).getAttribute("aria-pressed")).toBe("true");
   });
 });
+
+describe("App journal calendar", () => {
+  /** Local noon on the fixed "today" the calendar tests run against. */
+  const TODAY = new Date(2026, 11, 11, 12, 0, 0);
+
+  function journalTree(withDay: boolean): NoteTreeResponse {
+    return {
+      root: {
+        ...tree.root,
+        children: [
+          ...tree.root.children,
+          ...(withDay
+            ? [
+                {
+                  path: "journal",
+                  title: "Journal",
+                  file: "journal/_index.md",
+                  kind: "parent" as const,
+                  children: [
+                    {
+                      path: "journal/2026-12-10",
+                      title: "December 10, 2026",
+                      file: "journal/2026-12-10.md",
+                      kind: "leaf" as const,
+                      children: [],
+                    },
+                  ],
+                },
+              ]
+            : []),
+        ],
+      },
+    };
+  }
+
+  /** Stub the API; create requests answer with the identity they would produce. */
+  function stubJournalApi(treeBody: NoteTreeResponse): void {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input.toString();
+        const json = (body: unknown): Response =>
+          new Response(JSON.stringify(body), { status: 200 });
+        if (url === HEALTH_PATH) return json(health);
+        if (url === TREE_PATH) return json(treeBody);
+        if (url === NOTE_CREATE_PATH) {
+          const { parent, name } = JSON.parse(init?.body as string) as {
+            parent: string;
+            name: string;
+          };
+          const path = parent === "" ? name : `${parent}/${name}`;
+          return json({ path, file: `${path}.md` });
+        }
+        if (url.startsWith(`${NOTE_PATH}?path=`)) {
+          const path = decodeURIComponent(url.slice(`${NOTE_PATH}?path=`.length));
+          return json({ path, file: `${path}.md`, markdown: "# Day\n" });
+        }
+        return new Response("not found", { status: 404 });
+      }),
+    );
+  }
+
+  function calendar() {
+    return within(screen.getByTestId("journal"));
+  }
+
+  function useToday(): void {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(TODAY);
+  }
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("renders a labelled calendar above the empty state, with full-date day buttons", async () => {
+    useToday();
+    stubJournalApi(journalTree(false));
+    render(<App Editor={FakeEditor} />);
+
+    const region = await screen.findByRole("region", { name: "Journal" });
+    expect(within(region).getByRole("heading", { name: "Journal" })).toBeTruthy();
+    expect(calendar().getByTestId("journal-month").textContent).toBe("December 2026");
+    expect(calendar().getAllByRole("button", { name: /^[A-Z][a-z]+ \d+, \d{4}$/u })).toHaveLength(42);
+
+    const today = calendar().getByRole("button", { name: "December 11, 2026" });
+    expect(today.getAttribute("aria-current")).toBe("date");
+    expect(today.className).toContain("journal__day--today");
+
+    // Works with no note selected: it sits above the empty state.
+    const empty = await screen.findByTestId("utility-empty");
+    expect(
+      region.compareDocumentPosition(empty) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it("opens an existing daily note without creating anything", async () => {
+    useToday();
+    stubJournalApi(journalTree(true));
+    render(<App Editor={FakeEditor} />);
+    await screen.findByRole("region", { name: "Journal" });
+    await screen.findByRole("button", { name: "Projects" });
+
+    fireEvent.click(calendar().getByRole("button", { name: "December 10, 2026" }));
+
+    await waitFor(() =>
+      expect(
+        screen.getByTestId("note-content").getAttribute("data-note-path"),
+      ).toBe("journal/2026-12-10"),
+    );
+    expect(postBodies(NOTE_CREATE_PATH)).toEqual([]);
+    expect(
+      calendar().getByRole("button", { name: "December 10, 2026" }).getAttribute("aria-pressed"),
+    ).toBe("true");
+  });
+
+  it("creates the journal folder and the picked day, seeded with readable content, then opens it", async () => {
+    useToday();
+    stubJournalApi(journalTree(false));
+    render(<App Editor={FakeEditor} />);
+    await screen.findByRole("region", { name: "Journal" });
+    await screen.findByRole("button", { name: "Projects" });
+
+    fireEvent.click(calendar().getByRole("button", { name: "December 11, 2026" }));
+
+    await waitFor(() =>
+      expect(
+        screen.getByTestId("note-content").getAttribute("data-note-path"),
+      ).toBe("journal/2026-12-11"),
+    );
+    expect(postBodies(NOTE_CREATE_PATH)).toEqual([
+      { parent: "", name: "journal" },
+      {
+        parent: "journal",
+        name: "2026-12-11",
+        content:
+          "---\ntitle: December 11, 2026\ncreated: 2026-12-11\nupdated: 2026-12-11\n---\n\n# December 11, 2026\n",
+      },
+    ]);
+  });
+
+  it("creates only the day when the journal folder already exists", async () => {
+    useToday();
+    stubJournalApi(journalTree(true));
+    render(<App Editor={FakeEditor} />);
+    await screen.findByRole("region", { name: "Journal" });
+    await screen.findByRole("button", { name: "Projects" });
+
+    fireEvent.click(calendar().getByRole("button", { name: "December 9, 2026" }));
+
+    await waitFor(() =>
+      expect(
+        screen.getByTestId("note-content").getAttribute("data-note-path"),
+      ).toBe("journal/2026-12-09"),
+    );
+    const bodies = postBodies(NOTE_CREATE_PATH);
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0]).toMatchObject({ parent: "journal", name: "2026-12-09" });
+  });
+
+  it("creates a day only once, however often it is picked", async () => {
+    useToday();
+    // The tree never learns about the new day, so only the guards prevent a duplicate.
+    stubJournalApi(journalTree(false));
+    render(<App Editor={FakeEditor} />);
+    await screen.findByRole("region", { name: "Journal" });
+    await screen.findByRole("button", { name: "Projects" });
+
+    const day = calendar().getByRole("button", { name: "December 11, 2026" });
+    // A double click while the first create is still in flight...
+    fireEvent.click(day);
+    fireEvent.click(day);
+    await waitFor(() =>
+      expect(
+        screen.getByTestId("note-content").getAttribute("data-note-path"),
+      ).toBe("journal/2026-12-11"),
+    );
+    // ...and a later re-pick after it completed.
+    fireEvent.click(day);
+    await waitFor(() => expect(getCount(TREE_PATH)).toBeGreaterThanOrEqual(2));
+
+    const dayCreates = postBodies(NOTE_CREATE_PATH).filter(
+      (body) => body.name === "2026-12-11",
+    );
+    expect(dayCreates).toHaveLength(1);
+  });
+
+  it("navigates between months", async () => {
+    useToday();
+    stubJournalApi(journalTree(false));
+    render(<App Editor={FakeEditor} />);
+    await screen.findByRole("region", { name: "Journal" });
+
+    fireEvent.click(calendar().getByRole("button", { name: "Previous month" }));
+    expect(calendar().getByTestId("journal-month").textContent).toBe("November 2026");
+    expect(calendar().getByRole("button", { name: "November 15, 2026" })).toBeTruthy();
+
+    fireEvent.click(calendar().getByRole("button", { name: "Next month" }));
+    fireEvent.click(calendar().getByRole("button", { name: "Next month" }));
+    expect(calendar().getByTestId("journal-month").textContent).toBe("January 2027");
+    expect(calendar().getByRole("button", { name: "January 15, 2027" })).toBeTruthy();
+  });
+
+  it("does not create a day while the note tree is unavailable", async () => {
+    useToday();
+    stubRoutes({
+      [HEALTH_PATH]: { body: health },
+      [TREE_PATH]: { status: 500, body: { error: "boom" } },
+    });
+    render(<App Editor={FakeEditor} />);
+    await screen.findByRole("region", { name: "Journal" });
+
+    fireEvent.click(calendar().getByRole("button", { name: "December 11, 2026" }));
+
+    await waitFor(() =>
+      expect(screen.getByTestId("journal-error").textContent).toContain("note tree"),
+    );
+    // The tree is what tells us whether the day already exists, so no create
+    // request may be sent without it.
+    expect(postBodies(NOTE_CREATE_PATH)).toEqual([]);
+  });
+});
