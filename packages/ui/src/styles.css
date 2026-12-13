@@ -1040,6 +1040,7 @@ body {
 .journal__day {
   aspect-ratio: 1 / 1;
   min-height: 24px;
+  position: relative;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -1066,6 +1067,31 @@ body {
 }
 .journal__day--selected:hover {
   background: var(--color-tertiary-container);
+}
+/* A day that already has a daily note: a soft tint plus a dot under the
+   number, so the marked state is readable without relying on colour alone
+   (the day also carries an `aria-description`). */
+.journal__day--marked {
+  background: color-mix(in srgb, var(--color-tertiary) 14%, transparent);
+}
+.journal__day--marked:hover {
+  background: color-mix(in srgb, var(--color-tertiary) 22%, transparent);
+}
+.journal__day--selected.journal__day--marked {
+  background: var(--color-tertiary-container);
+}
+.journal__dot {
+  position: absolute;
+  bottom: 3px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--color-tertiary);
+}
+.journal__day--selected .journal__dot {
+  background: var(--color-on-tertiary-container);
 }
 .utility-error {
   margin: 0;

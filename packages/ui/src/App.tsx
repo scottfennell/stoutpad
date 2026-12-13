@@ -15,6 +15,7 @@ import {
   deriveTitle,
   HEALTH_PATH,
   JOURNAL_FOLDER,
+  journalMarkedDays,
   journalMonthStart,
   journalNoteContent,
   journalNotePath,
@@ -1672,6 +1673,13 @@ function UtilityPanel({
 }) {
   const root = treeResult.state === "ready" ? treeResult.tree.root : null;
   const node = root !== null && selected !== null ? findNode(root, selected) : null;
+  // The days that already have a daily note, read off the loaded tree (no
+  // extra request). The tree is refetched after a mutation, so the markers
+  // follow it without a page reload.
+  const markedDays = useMemo(
+    () => (root !== null ? journalMarkedDays(root) : new Set<string>()),
+    [root],
+  );
   const titles = useMemo(
     () => (root !== null ? pathTitleMap(root) : new Map<string, string>()),
     [root],
@@ -1708,6 +1716,7 @@ function UtilityPanel({
             month={journal.month}
             today={journal.today}
             selectedKey={journal.selectedKey}
+            markedKeys={markedDays}
             onPick={journal.onPick}
             onMonthChange={journal.onMonthChange}
           />

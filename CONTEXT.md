@@ -78,6 +78,12 @@ panel**) opens it, creating it first — seeded with a `title`/`created`/`update
 duplicate. It is otherwise an ordinary note: editable, autosaved, linkable,
 searchable. The identity rule and month grid live in `core/journal`.
 
+The calendar **marks** the days that already have a note, read off the loaded
+tree (no extra request): a day is marked when the tree holds the identity
+`journal/<YYYY-MM-DD>`, so a marked day is exactly a day that can be opened
+without creating anything. The marker is a dot under the number plus an
+`aria-description="Has a note"` — never colour alone.
+
 ### `_index.md`
 
 The conventional file name that makes a directory a parent note and holds that
