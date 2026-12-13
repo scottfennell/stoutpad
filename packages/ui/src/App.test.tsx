@@ -1204,6 +1204,31 @@ describe("App journal calendar", () => {
     };
   }
 
+  /** A tree whose journal folder holds the given daily notes. */
+  function journalTreeWith(days: string[]): NoteTreeResponse {
+    return {
+      root: {
+        ...tree.root,
+        children: [
+          ...tree.root.children,
+          {
+            path: "journal",
+            title: "Journal",
+            file: "journal/_index.md",
+            kind: "parent" as const,
+            children: days.map((day) => ({
+              path: `journal/${day}`,
+              title: day,
+              file: `journal/${day}.md`,
+              kind: "leaf" as const,
+              children: [],
+            })),
+          },
+        ],
+      },
+    };
+  }
+
   /** Stub the API; create requests answer with the identity they would produce. */
   function stubJournalApi(treeBody: NoteTreeResponse): void {
     vi.stubGlobal(
@@ -1263,6 +1288,87 @@ describe("App journal calendar", () => {
     expect(
       region.compareDocumentPosition(empty) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
+  });
+
+  it("marks the days that already have a daily note", async () => {
+    useToday();
+    stubJournalApi(journalTreeWith(["2026-12-10"]));
+    render(<App Editor={FakeEditor} />);
+    await screen.findByRole("region", { name: "Journal" });
+
+    const marked = calendar().getByRole("button", { name: "December 10, 2026" });
+    expect(marked.getAttribute("data-marked")).toBe("true");
+    expect(marked.className).toContain("journal__day--marked");
+    expect(within(marked).getByTestId("journal-dot")).toBeTruthy();
+
+    const unmarked = calendar().getByRole("button", { name: "December 11, 2026" });
+    expect(unmarked.getAttribute("data-marked")).toBeNull();
+    expect(unmarked.className).not.toContain("journal__day--marked");
+    expect(within(unmarked).queryByTestId("journal-dot")).toBeNull();
+  });
+
+  it("exposes the marked state to assistive technology, not colour alone", async () => {
+    useToday();
+    stubJournalApi(journalTreeWith(["2026-12-10"]));
+    render(<App Editor={FakeEditor} />);
+    await screen.findByRole("region", { name: "Journal" });
+
+    expect(
+      calendar()
+        .getByRole("button", { name: "December 10, 2026" })
+        .getAttribute("aria-description"),
+    ).toBe("Has a note");
+    expect(
+      calendar()
+        .getByRole("button", { name: "December 11, 2026" })
+        .getAttribute("aria-description"),
+    ).toBeNull();
+  });
+
+  it("updates the markers when the tree reloads", async () => {
+    useToday();
+    // The first tree load has no daily note; after the day is created the
+    // tree is refetched and now carries it.
+    let treeCalls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input.toString();
+        const json = (body: unknown): Response =>
+          new Response(JSON.stringify(body), { status: 200 });
+        if (url === HEALTH_PATH) return json(health);
+        if (url === TREE_PATH) {
+          treeCalls += 1;
+          return json(
+            treeCalls > 1 ? journalTreeWith(["2026-12-11"]) : journalTreeWith([]),
+          );
+        }
+        if (url === NOTE_CREATE_PATH) {
+          const { parent, name } = JSON.parse(init?.body as string) as {
+            parent: string;
+            name: string;
+          };
+          const path = parent === "" ? name : `${parent}/${name}`;
+          return json({ path, file: `${path}.md` });
+        }
+        if (url.startsWith(`${NOTE_PATH}?path=`)) {
+          const path = decodeURIComponent(url.slice(`${NOTE_PATH}?path=`.length));
+          return json({ path, file: `${path}.md`, markdown: "# Day\n" });
+        }
+        return new Response("not found", { status: 404 });
+      }),
+    );
+    render(<App Editor={FakeEditor} />);
+    await screen.findByRole("region", { name: "Journal" });
+    await screen.findByRole("button", { name: "Projects" });
+
+    const day = (): HTMLElement =>
+      calendar().getByRole("button", { name: "December 11, 2026" });
+    expect(day().getAttribute("data-marked")).toBeNull();
+
+    fireEvent.click(day());
+
+    await waitFor(() => expect(day().getAttribute("data-marked")).toBe("true"));
   });
 
   it("opens an existing daily note without creating anything", async () => {

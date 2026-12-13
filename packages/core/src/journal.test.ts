@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { canonicalizeMarkdown } from "./markdown.js";
+import type { NoteNode } from "./note-tree.js";
 import {
   JOURNAL_FOLDER,
   JOURNAL_WEEKDAYS,
   buildJournalMonth,
   journalDateKey,
   journalDateLabel,
+  journalMarkedDays,
   journalMonthStart,
   journalMonthTitle,
   journalNoteContent,
@@ -106,5 +108,78 @@ describe("journalNoteContent", () => {
   it("is already canonical, so saving it does not rewrite it", () => {
     const content = journalNoteContent("2026-01-05");
     expect(canonicalizeMarkdown(content)).toBe(content);
+  });
+});
+
+describe("journalMarkedDays", () => {
+  const leaf = (path: string, title: string): NoteNode => ({
+    path,
+    title,
+    file: `${path}.md`,
+    kind: "leaf",
+    children: [],
+  });
+
+  it("marks exactly the days that have a daily note", () => {
+    const root: NoteNode = {
+      path: "",
+      title: "Home",
+      file: null,
+      kind: "parent",
+      children: [
+        {
+          path: "journal",
+          title: "Journal",
+          file: "journal/_index.md",
+          kind: "parent",
+          children: [
+            leaf("journal/2026-12-10", "December 10, 2026"),
+            leaf("journal/2026-12-11", "December 11, 2026"),
+          ],
+        },
+        leaf("journal-notes", "Journal notes"),
+      ],
+    };
+
+    expect([...journalMarkedDays(root)].sort()).toEqual([
+      "2026-12-10",
+      "2026-12-11",
+    ]);
+  });
+
+  it("marks nothing when the journal folder holds no daily note", () => {
+    const root: NoteNode = {
+      path: "",
+      title: "Home",
+      file: null,
+      kind: "parent",
+      children: [leaf("journal", "Journal")],
+    };
+
+    expect(journalMarkedDays(root).size).toBe(0);
+  });
+
+  it("ignores notes under the journal folder that are not day keys", () => {
+    const root: NoteNode = {
+      path: "",
+      title: "Home",
+      file: null,
+      kind: "parent",
+      children: [
+        {
+          path: "journal",
+          title: "Journal",
+          file: "journal/_index.md",
+          kind: "parent",
+          children: [
+            leaf("journal/2026-12-10", "December 10, 2026"),
+            leaf("journal/2026-12-10/draft", "Draft"),
+            leaf("journal/notes", "Notes"),
+          ],
+        },
+      ],
+    };
+
+    expect([...journalMarkedDays(root)]).toEqual(["2026-12-10"]);
   });
 });

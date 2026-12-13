@@ -1,15 +1,19 @@
 /**
  * The journal calendar: a month grid whose days open (or create) daily notes.
  *
- * Presentational and controlled: the month being shown, "today", and the
- * selected day all come in as props, and every interaction is reported through
- * a callback. The day → note identity rule and the grid maths live in
- * `@stout/core` (`core/journal`); this component only renders them.
+ * Presentational and controlled: the month being shown, "today", the selected
+ * day, and the days that already have a note all come in as props, and every
+ * interaction is reported through a callback. The day → note identity rule and
+ * the grid maths live in `@stout/core` (`core/journal`); this component only
+ * renders them.
  *
  * Accessibility: the calendar is a labelled `<section>`; every day is a real
  * `<button>` whose accessible name is the full date ("December 11, 2026"),
  * today carries `aria-current="date"`, and the selected day is exposed with
- * `aria-pressed`. Day numbers are visual only — the name comes from the label.
+ * `aria-pressed`. A day that already has a note is marked with a dot and
+ * described with `aria-description="Has a note"`, so the marked state never
+ * depends on colour alone. Day numbers are visual only — the name comes from
+ * the label.
  *
  * See `docs/adr/0013-journal-daily-notes.md`.
  */
@@ -31,6 +35,11 @@ export interface JournalCalendarProps {
   today: Date;
   /** The selected day's key (`YYYY-MM-DD`), or `null` when none. */
   selectedKey: string | null;
+  /**
+   * The day keys that already have a daily note (derived from the loaded
+   * note tree). A marked day gets a dot; it stays operable like any other.
+   */
+  markedKeys: ReadonlySet<string>;
   /** Called with the day's key when a day is clicked. */
   onPick: (dateKey: string) => void;
   /** Called with the first day of the adjacent month on previous/next. */
@@ -42,6 +51,7 @@ export function JournalCalendar({
   month,
   today,
   selectedKey,
+  markedKeys,
   onPick,
   onMonthChange,
 }: JournalCalendarProps): ReactElement {
@@ -90,6 +100,8 @@ export function JournalCalendar({
           if (!day.inMonth) classes.push("journal__day--outside");
           if (day.isToday) classes.push("journal__day--today");
           if (day.isSelected) classes.push("journal__day--selected");
+          const marked = markedKeys.has(day.key);
+          if (marked) classes.push("journal__day--marked");
           return (
             <button
               key={day.key}
@@ -98,9 +110,14 @@ export function JournalCalendar({
               aria-label={journalDateLabel(day.key)}
               aria-current={day.isToday ? "date" : undefined}
               aria-pressed={day.isSelected}
+              aria-description={marked ? "Has a note" : undefined}
+              data-marked={marked ? "true" : undefined}
               onClick={() => onPick(day.key)}
             >
               {day.day}
+              {marked && (
+                <span className="journal__dot" aria-hidden="true" data-testid="journal-dot" />
+              )}
             </button>
           );
         })}

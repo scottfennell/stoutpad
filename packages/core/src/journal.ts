@@ -1,3 +1,5 @@
+import type { NoteNode } from "./note-tree.js";
+
 /**
  * Journal daily notes: the date → note identity rule.
  *
@@ -23,6 +25,9 @@
 
 /** Tree identity of the folder that holds the daily notes. */
 export const JOURNAL_FOLDER = "journal" as const;
+
+/** The identity prefix every daily note shares (`journal/`). */
+const JOURNAL_PATH_PREFIX = `${JOURNAL_FOLDER}/`;
 
 /** Weekday header labels, Monday first (the grid's column order). */
 export const JOURNAL_WEEKDAYS = [
@@ -72,6 +77,34 @@ export function journalDateKey(date: Date): string {
  */
 export function journalNotePath(dateKey: string): string {
   return `${JOURNAL_FOLDER}/${dateKey}`;
+}
+
+/**
+ * The day keys that **already have** a daily note in the tree.
+ *
+ * A day is marked when the tree holds the identity `journal/<YYYY-MM-DD>` — the
+ * very rule `journalNotePath` maps a day to. The marker is therefore exact: a
+ * marked day is a day that can be opened without creating anything, and an
+ * unmarked day is one the user has not written on.
+ *
+ * Pure and runtime-agnostic: it reads the already-loaded tree (no request, no
+ * clock), so it stays in step with the tree the UI already has.
+ */
+export function journalMarkedDays(root: NoteNode): Set<string> {
+  const marked = new Set<string>();
+  const visit = (node: NoteNode): void => {
+    for (const child of node.children) {
+      if (child.path.startsWith(JOURNAL_PATH_PREFIX)) {
+        const key = child.path.slice(JOURNAL_PATH_PREFIX.length);
+        // Only a well-formed day key counts: the `journal` folder itself and
+        // any other note under it are not daily notes.
+        if (parseJournalDateKey(key) !== null) marked.add(key);
+      }
+      visit(child);
+    }
+  };
+  visit(root);
+  return marked;
 }
 
 /**

@@ -3,6 +3,7 @@
 - Status: Accepted
 - Date: 2026-12-12
 - Issue: #19 (Add journal notes)
+- Updated: 2026-12-13 — issue #28 (mark the days that already have a note)
 
 ## Context
 
@@ -103,6 +104,26 @@ remain operable. Previous/next month are labelled buttons, and the month title i
 an `aria-live="polite"` region. Opening a daily note from elsewhere (tree, search,
 wikilink) highlights its day and scrolls the calendar to its month.
 
+### Marking the days that have notes (issue #28)
+
+The calendar reads the **already-loaded** note tree and marks the days that
+already have a daily note:
+
+- The marker rule is the identity rule itself: a day is marked when the tree
+  holds `journal/<YYYY-MM-DD>` — exactly the note that picking that day would
+  open. The pure `journalMarkedDays(root)` in `core/journal` walks the tree
+  and returns those day keys; the `journal` folder itself and any note under
+  it that is not a day key are not markers.
+- **No extra request and no new endpoint.** The tree is already fetched by
+  `useTree` and refetched after a mutation, so the markers follow the tree as
+  it changes — a day created through the calendar is marked as soon as the
+  reload lands, with no page reload.
+- The marked state is **never colour alone**: a marked day carries a dot under
+  the number (plus a soft tint) and an `aria-description="Has a note"`, so
+  assistive technology reads it out. Today (`aria-current="date"`) and the
+  selected day (`aria-pressed`) keep their own, distinct treatments, and a
+  marked day stays operable like any other day.
+
 ## Consequences
 
 - **No runtime fork.** The calendar is plain React over the existing injectable
@@ -116,6 +137,6 @@ wikilink) highlights its day and scrolls the calendar to its month.
 - **Folder creation is two commits** on a first pick (`journal`, then the day).
   Each is a normal atomic mutation; a failure between them leaves a valid
   `journal` note and a retry creates only the day.
-- **Not covered:** weekly/monthly notes, templates beyond the seeded body, and
-  per-day indicators of which days have notes (the calendar does not read the
-  tree to mark them).
+- **Not covered:** weekly/monthly notes and templates beyond the seeded body.
+  (Per-day indicators of which days have notes were added afterwards — see the
+  "Marking the days that have notes" section above.)
