@@ -105,6 +105,20 @@ the affected note's new `path`/`file`; an invalid name, a colliding target, or
 moving a note into its own subtree is a `NoteMutationError` (HTTP 400). Names
 become safe kebab-case file slugs via `slugifyNoteName`.
 
+### New note
+
+The nav panel's top-left **New Note** button creates a note **straight away** —
+no naming dialog — at the **top level** of the workspace (the repository root
+is the one parent every note shares, per the note-tree identity rule). The new
+note opens in the editor with the **metadata panel** expanded and the **caret
+in the Title field**, so a title can be typed straight away. Until it is titled
+the note is called `Untitled` (`Untitled 2`, `Untitled 3`, … when the name
+is taken) and carries `created`/`updated` **frontmatter** for the day it was
+made. Leaving the Title field empty falls back to the **current date**
+(`December 14, 2026` — the same human day label the journal daily notes use),
+persisted as the note's `title`. The per-node **create** affordances in the
+tree keep their naming dialog: they create a note *under a chosen parent*.
+
 ### Canonical Markdown
 
 A note's content is plain **Markdown** — the text of its backing file — and that

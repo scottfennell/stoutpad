@@ -11,9 +11,11 @@ import {
 } from "react";
 import {
   buildTitleIndex,
+  dateKey,
   DEFAULT_DEBOUNCE_MS,
   deriveTitle,
   HEALTH_PATH,
+  humanDateLabel,
   JOURNAL_FOLDER,
   journalMarkedDays,
   journalMonthStart,
@@ -27,6 +29,7 @@ import {
   parseMarkdown,
   resolveTitle,
   serializeMarkdown,
+  slugifyNoteName,
   TREE_PATH,
   type ConflictNotification,
   type Frontmatter,
@@ -581,6 +584,7 @@ function NavPanel({
   selectedPath,
   onSelect,
   onReload,
+  onCreateTopLevel,
   debounceMs,
   fetchImpl,
 }: {
@@ -588,6 +592,11 @@ function NavPanel({
   selectedPath: string | null;
   onSelect: (path: string) => void;
   onReload: () => void;
+  /**
+   * Creates a top-level note and opens it for titling. Rejects with the
+   * server's message, which the nav panel shows inline.
+   */
+  onCreateTopLevel?: () => Promise<void>;
   debounceMs?: number;
   fetchImpl?: typeof fetch;
 }) {
@@ -673,8 +682,13 @@ function NavPanel({
         <button
           type="button"
           className="btn btn--primary"
-          disabled={root === null}
-          onClick={() => root && handleMutate("create", root)}
+          disabled={root === null || onCreateTopLevel === undefined}
+          onClick={() => {
+            if (onCreateTopLevel === undefined) return;
+            void onCreateTopLevel().catch((err: unknown) => {
+              setError(err instanceof Error ? err.message : String(err));
+            });
+          }}
         >
           <span className="btn__icon" aria-hidden="true"><PlusIcon size={14} /></span>
           New Note
@@ -828,6 +842,10 @@ function NotePanel({
   fetchImpl,
   metadataOpen,
   onMetadataOpenChange,
+  titleFocusPath,
+  titleFallback,
+  onTitleFocusHandled,
+  onTitleSettled,
 }: {
   result: NoteFetched;
   treeResult: TreeFetched;
@@ -838,6 +856,14 @@ function NotePanel({
   fetchImpl?: typeof fetch;
   metadataOpen: boolean;
   onMetadataOpenChange: (open: boolean) => void;
+  /** The note whose Title field should take the caret (a freshly created one). */
+  titleFocusPath: string | null;
+  /** The day title a freshly created note falls back to when left untitled. */
+  titleFallback: { path: string; label: string } | null;
+  /** Called once the Title field has taken the caret. */
+  onTitleFocusHandled: () => void;
+  /** Called once the note's title is settled (typed, or the fallback applied). */
+  onTitleSettled: () => void;
 }) {
   return (
     <section aria-label="Note" className="note-section">
@@ -866,6 +892,14 @@ function NotePanel({
           fetchImpl={fetchImpl}
           metadataOpen={metadataOpen}
           onMetadataOpenChange={onMetadataOpenChange}
+          titleFocus={titleFocusPath === result.note.path}
+          titleFallbackLabel={
+            titleFallback?.path === result.note.path
+              ? titleFallback.label
+              : undefined
+          }
+          onTitleFocusHandled={onTitleFocusHandled}
+          onTitleSettled={onTitleSettled}
         />
       )}
     </section>
@@ -968,6 +1002,30 @@ function displayTitle(path: string, frontmatter?: Frontmatter): string {
   if (frontmatter?.title) return frontmatter.title;
   if (path === "") return "Home";
   return deriveTitle(path.slice(path.lastIndexOf("/") + 1));
+}
+
+/**
+ * The placeholder name a fresh top-level note carries until it is titled.
+ */
+const UNTITLED_NOTE_NAME = "Untitled";
+
+/**
+ * The first free placeholder name for a new top-level note: "Untitled",
+ * "Untitled 2", "Untitled 3", ...
+ *
+ * A note's tree path is its slug, so comparing the candidate's slug against
+ * the root's children is an exact check against what already exists. The
+ * server rejects a duplicate name, and the placeholder must not collide.
+ */
+function untitledNoteName(root: NoteNode): string {
+  const taken = new Set(root.children.map((child) => child.path));
+  let name = UNTITLED_NOTE_NAME;
+  let counter = 2;
+  while (taken.has(slugifyNoteName(name))) {
+    name = `${UNTITLED_NOTE_NAME} ${counter}`;
+    counter += 1;
+  }
+  return name;
 }
 
 /** A file name without its extension, for an embedded image's alt text. */
@@ -1142,6 +1200,10 @@ function LoadedNote({
   fetchImpl,
   metadataOpen,
   onMetadataOpenChange,
+  titleFocus,
+  titleFallbackLabel,
+  onTitleFocusHandled,
+  onTitleSettled,
 }: {
   note: NoteContentResponse;
   treeResult: TreeFetched;
@@ -1152,6 +1214,14 @@ function LoadedNote({
   fetchImpl?: typeof fetch;
   metadataOpen: boolean;
   onMetadataOpenChange: (open: boolean) => void;
+  /** Whether this note's Title field should take the caret. */
+  titleFocus: boolean;
+  /** The day title this note falls back to when it is left untitled. */
+  titleFallbackLabel: string | undefined;
+  /** Called once the Title field has taken the caret. */
+  onTitleFocusHandled: () => void;
+  /** Called once the note's title is settled (typed, or the fallback applied). */
+  onTitleSettled: () => void;
 }) {
   const { frontmatter: initialFrontmatter, body: initialBody } = useMemo(
     () => splitFrontmatter(note.markdown),
@@ -1167,6 +1237,17 @@ function LoadedNote({
   bodyRef.current = body;
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [tagInput, setTagInput] = useState("");
+  // A freshly created note takes the caret in the Title field, so a title can
+  // be typed straight away (issue #15).
+  const titleInputRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!titleFocus) return;
+    const input = titleInputRef.current;
+    if (input === null) return;
+    input.focus();
+    input.select();
+    onTitleFocusHandled();
+  }, [titleFocus, onTitleFocusHandled]);
 
   const breadcrumbs = useMemo(
     () => breadcrumbsFor(note.path, treeResult),
@@ -1288,28 +1369,44 @@ function LoadedNote({
             <label htmlFor="metadata-title-input">Title</label>
             <input
               id="metadata-title-input"
+              ref={titleInputRef}
               data-testid="metadata-title-input"
               aria-label="Title"
               type="text"
               value={frontmatter?.title ?? ""}
-              onChange={(event) =>
+              onChange={(event) => {
+                // A typed title takes over from the date fallback.
+                if (event.target.value.trim() !== "") onTitleSettled();
                 updateFrontmatter({
                   tags: frontmatter?.tags ?? [],
                   title: event.target.value === "" ? undefined : event.target.value,
                   created: frontmatter?.created,
                   updated: frontmatter?.updated,
                   extra: frontmatter?.extra,
-                })
-              }
-              onBlur={(event) =>
+                });
+              }}
+              onBlur={(event) => {
+                const value = event.target.value.trim();
+                // Left untitled: a fresh note falls back to the day it was made.
+                if (value === "" && titleFallbackLabel !== undefined) {
+                  onTitleSettled();
+                  updateFrontmatter({
+                    tags: frontmatter?.tags ?? [],
+                    title: titleFallbackLabel,
+                    created: frontmatter?.created,
+                    updated: frontmatter?.updated,
+                    extra: frontmatter?.extra,
+                  });
+                  return;
+                }
                 updateFrontmatter({
                   tags: frontmatter?.tags ?? [],
-                  title: trimToUndefined(event.target.value),
+                  title: trimToUndefined(value),
                   created: frontmatter?.created,
                   updated: frontmatter?.updated,
                   extra: frontmatter?.extra,
-                })
-              }
+                });
+              }}
             />
           </div>
 
@@ -1856,6 +1953,16 @@ export function App({
   const [selected, setSelected] = useState<string | null>(null);
   const [mobilePane, setMobilePane] = useState<MobilePane>("editor");
   const [metadataOpen, setMetadataOpen] = useState(false);
+  // A freshly created note: the path whose Title field takes the caret, and
+  // the day title it falls back to when the user leaves it untitled.
+  const [titleFocusPath, setTitleFocusPath] = useState<string | null>(null);
+  const [titleFallback, setTitleFallback] = useState<{
+    path: string;
+    label: string;
+  } | null>(null);
+  // Guards against a second create while one is in flight: the tree has not
+  // reloaded yet, so the placeholder name would collide with the new note.
+  const creatingNote = useRef(false);
   const revealStateRef = useRef({
     impulses: 0,
     delta: 0,
@@ -1878,7 +1985,45 @@ export function App({
     setSelected(path);
     setMobilePane("editor");
     setMetadataOpen(false);
+    // Opening another note gives up the caret a fresh note was asking for.
+    setTitleFocusPath(null);
   }, []);
+
+  const handleTitleFocusHandled = useCallback(() => setTitleFocusPath(null), []);
+  const handleTitleSettled = useCallback(() => setTitleFallback(null), []);
+
+  /**
+   * Creates a top-level note and opens it for titling.
+   *
+   * The note lands in the workspace root, the metadata panel opens, and the
+   * Title field takes the caret so a title can be typed straight away. The
+   * note starts untitled on purpose — the empty Title field is where the user
+   * writes one, and leaving it empty falls back to the day the note was made
+   * (issue #15).
+   */
+  const createTopLevelNote = useCallback(async (): Promise<void> => {
+    if (creatingNote.current) return;
+    if (treeResult.state !== "ready") {
+      throw new Error("The note tree is still loading — try again in a moment.");
+    }
+    creatingNote.current = true;
+    try {
+      const name = untitledNoteName(treeResult.tree.root);
+      const day = dateKey(new Date());
+      // The created/updated frontmatter carries the day it was made; the title
+      // is left for the user (or for the date fallback).
+      const content = `---\ncreated: ${day}\nupdated: ${day}\n---\n\n`;
+      const created = await postNoteCreate("", name, fetchImpl, content);
+      selectNote(created.path);
+      // Selecting a note closes the metadata panel; a note being titled needs it.
+      setMetadataOpen(true);
+      setTitleFocusPath(created.path);
+      setTitleFallback({ path: created.path, label: humanDateLabel(day) });
+      reloadTree();
+    } finally {
+      creatingNote.current = false;
+    }
+  }, [fetchImpl, reloadTree, selectNote, treeResult]);
 
   // Journal calendar. The day → daily-note identity rule lives in
   // `@stout/core` (`core/journal`): a day is `journal/<YYYY-MM-DD>`. Picking a
@@ -2099,6 +2244,7 @@ export function App({
           selectedPath={selected}
           onSelect={selectNote}
           onReload={reloadTree}
+          onCreateTopLevel={createTopLevelNote}
           debounceMs={debounceMs}
           fetchImpl={fetchImpl}
         />
@@ -2124,6 +2270,10 @@ export function App({
               fetchImpl={fetchImpl}
               metadataOpen={metadataOpen}
               onMetadataOpenChange={setMetadataOpen}
+              titleFocusPath={titleFocusPath}
+              titleFallback={titleFallback}
+              onTitleFocusHandled={handleTitleFocusHandled}
+              onTitleSettled={handleTitleSettled}
             />
           </div>
         </main>

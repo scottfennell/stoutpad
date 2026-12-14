@@ -1,4 +1,10 @@
 import type { NoteNode } from "./note-tree.js";
+import {
+  dateKey,
+  humanDateLabel,
+  MONTH_NAMES,
+  parseDateKey,
+} from "./date-label.js";
 
 /**
  * Journal daily notes: the date → note identity rule.
@@ -40,21 +46,13 @@ export const JOURNAL_WEEKDAYS = [
   "Su",
 ] as const;
 
-/** Month names used for the calendar's title (locale-independent). */
-export const JOURNAL_MONTH_NAMES = [
-  "January",
-  "February",
-  "March",
-  "April",
-  "May",
-  "June",
-  "July",
-  "August",
-  "September",
-  "October",
-  "November",
-  "December",
-] as const;
+/**
+ * Month names used for the calendar's title (locale-independent).
+ *
+ * Shared with the rest of the app through `core/date-label`, which owns the
+ * one day vocabulary (the `YYYY-MM-DD` key and its human label).
+ */
+export const JOURNAL_MONTH_NAMES = MONTH_NAMES;
 
 /**
  * The calendar-day key (`YYYY-MM-DD`) for a date, in local time.
@@ -63,10 +61,7 @@ export const JOURNAL_MONTH_NAMES = [
  * so a note written at 23:30 local belongs to that local day.
  */
 export function journalDateKey(date: Date): string {
-  const year = `${date.getFullYear()}`.padStart(4, "0");
-  const month = `${date.getMonth() + 1}`.padStart(2, "0");
-  const day = `${date.getDate()}`.padStart(2, "0");
-  return `${year}-${month}-${day}`;
+  return dateKey(date);
 }
 
 /**
@@ -112,23 +107,14 @@ export function journalMarkedDays(root: NoteNode): Set<string> {
  * accessible name.
  */
 export function journalDateLabel(dateKey: string): string {
-  const parsed = parseJournalDateKey(dateKey);
-  if (parsed === null) return dateKey;
-  const month = JOURNAL_MONTH_NAMES[parsed.month - 1] ?? "";
-  return `${month} ${parsed.day}, ${parsed.year}`;
+  return humanDateLabel(dateKey);
 }
 
 /** The parsed pieces of a `YYYY-MM-DD` key, or `null` when it is malformed. */
 export function parseJournalDateKey(
   dateKey: string,
 ): { year: number; month: number; day: number } | null {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/u.exec(dateKey);
-  if (match === null) return null;
-  const year = Number(match[1]);
-  const month = Number(match[2]);
-  const day = Number(match[3]);
-  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
-  return { year, month, day };
+  return parseDateKey(dateKey);
 }
 
 /** The first day of `date`'s month, at local midnight. */
