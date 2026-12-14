@@ -37,6 +37,7 @@ export * from "./wikilink.js";
 export * from "./attachment.js";
 export * from "./search-index.js";
 export * from "./journal.js";
+export * from "./date-label.js";
 export * from "./token-store.js";
 export * from "./hub-sync.js";
 export * from "./remote-sync.js";

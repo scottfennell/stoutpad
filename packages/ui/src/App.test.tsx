@@ -12,7 +12,9 @@ import { App } from "./App.js";
 import type { EditorComponent } from "./editor.js";
 import {
   ATTACHMENT_PATH,
+  dateKey,
   HEALTH_PATH,
+  humanDateLabel,
   LINKS_PATH,
   NOTE_CREATE_PATH,
   NOTE_MOVE_PATH,
@@ -1495,5 +1497,132 @@ describe("App journal calendar", () => {
     // The tree is what tells us whether the day already exists, so no create
     // request may be sent without it.
     expect(postBodies(NOTE_CREATE_PATH)).toEqual([]);
+  });
+});
+
+describe("App new-note flow", () => {
+  /** A freshly created note: created/updated frontmatter, and no title yet. */
+  const untitledNote = (path: string): NoteContentResponse => ({
+    path,
+    file: path + ".md",
+    markdown: "---\ncreated: 2026-12-14\nupdated: 2026-12-14\n---\n\n",
+  });
+
+  it("creates a top-level note straight away and puts the caret in the title", async () => {
+    stubRoutes({
+      [HEALTH_PATH]: { body: health },
+      [TREE_PATH]: { body: tree },
+      [NOTE_CREATE_PATH]: { body: { path: "untitled", file: "untitled.md" } },
+      [`${NOTE_PATH}?path=untitled`]: { body: untitledNote("untitled") },
+      [SYNC_PATH]: {
+        body: { path: "untitled", action: "autosave", wipBranch: "wip/untitled" },
+      },
+    });
+
+    render(<App Editor={FakeEditor} />);
+
+    // No naming dialog: the note is created at the workspace root at once.
+    fireEvent.click(await screen.findByRole("button", { name: "New Note" }));
+    await waitFor(() => expect(postBodies(NOTE_CREATE_PATH)).toHaveLength(1));
+    const [create] = postBodies(NOTE_CREATE_PATH);
+    expect(create.parent).toBe("");
+    expect(create.name).toBe("Untitled");
+    expect(String(create.content)).toContain("created:");
+
+    // The note opens with the metadata panel open and the caret in the title,
+    // so a title can be typed straight away.
+    const input = (await screen.findByTestId(
+      "metadata-title-input",
+    )) as HTMLInputElement;
+    await waitFor(() => expect(document.activeElement).toBe(input));
+    expect(input.value).toBe("");
+  });
+
+  it("titles a fresh note with the current date when the title is left empty", async () => {
+    stubRoutes({
+      [HEALTH_PATH]: { body: health },
+      [TREE_PATH]: { body: tree },
+      [NOTE_CREATE_PATH]: { body: { path: "untitled", file: "untitled.md" } },
+      [`${NOTE_PATH}?path=untitled`]: { body: untitledNote("untitled") },
+      [SYNC_PATH]: {
+        body: { path: "untitled", action: "autosave", wipBranch: "wip/untitled" },
+      },
+    });
+
+    render(<App Editor={FakeEditor} />);
+    fireEvent.click(await screen.findByRole("button", { name: "New Note" }));
+    const input = (await screen.findByTestId(
+      "metadata-title-input",
+    )) as HTMLInputElement;
+    await waitFor(() => expect(document.activeElement).toBe(input));
+
+    // Moving away from an untouched title falls back to the current date.
+    fireEvent.blur(input);
+    const label = humanDateLabel(dateKey(new Date()));
+    await waitFor(() =>
+      expect(
+        (screen.getByTestId("metadata-title-input") as HTMLInputElement).value,
+      ).toBe(label),
+    );
+    expect(screen.getByTestId("note-title-heading").textContent).toBe(label);
+  });
+
+  it("keeps a typed title instead of the date fallback", async () => {
+    stubRoutes({
+      [HEALTH_PATH]: { body: health },
+      [TREE_PATH]: { body: tree },
+      [NOTE_CREATE_PATH]: { body: { path: "untitled", file: "untitled.md" } },
+      [`${NOTE_PATH}?path=untitled`]: { body: untitledNote("untitled") },
+      [SYNC_PATH]: {
+        body: { path: "untitled", action: "autosave", wipBranch: "wip/untitled" },
+      },
+    });
+
+    render(<App Editor={FakeEditor} />);
+    fireEvent.click(await screen.findByRole("button", { name: "New Note" }));
+    const input = await screen.findByTestId("metadata-title-input");
+    await waitFor(() => expect(document.activeElement).toBe(input));
+
+    fireEvent.change(input, { target: { value: "Roadmap" } });
+    fireEvent.blur(input);
+
+    await waitFor(() =>
+      expect(
+        (screen.getByTestId("metadata-title-input") as HTMLInputElement).value,
+      ).toBe("Roadmap"),
+    );
+    expect(screen.getByTestId("note-title-heading").textContent).toBe("Roadmap");
+  });
+
+  it("picks the next free placeholder name when Untitled is taken", async () => {
+    const taken: NoteTreeResponse = {
+      root: {
+        path: "",
+        title: "Home",
+        file: "_index.md",
+        kind: "parent",
+        children: [
+          {
+            path: "untitled",
+            title: "Untitled",
+            file: "untitled.md",
+            kind: "leaf",
+            children: [],
+          },
+        ],
+      },
+    };
+    stubRoutes({
+      [HEALTH_PATH]: { body: health },
+      [TREE_PATH]: { body: taken },
+      [NOTE_CREATE_PATH]: { body: { path: "untitled-2", file: "untitled-2.md" } },
+      [`${NOTE_PATH}?path=untitled-2`]: { body: untitledNote("untitled-2") },
+    });
+
+    render(<App Editor={FakeEditor} />);
+    fireEvent.click(await screen.findByRole("button", { name: "New Note" }));
+
+    await waitFor(() => expect(postBodies(NOTE_CREATE_PATH)).toHaveLength(1));
+    expect(postBodies(NOTE_CREATE_PATH)[0].name).toBe("Untitled 2");
   });
 });
