@@ -1398,3 +1398,69 @@ body {
   .desktop-control { display: none; }
   .workspace-toolbar { gap: 8px; }
 }
+
+/* GFM tables share one editor implementation across browser and Electron. */
+.note-editor { min-width: 0; max-width: 100%; }
+.table-insert { margin-bottom: var(--gutter); }
+.table-insert, .table-controls .btn {
+  padding: calc(var(--space-base) * 2);
+  background: var(--color-surface-container-low);
+  color: var(--color-on-surface-variant);
+  border-color: var(--color-outline-variant);
+  font-size: var(--text-label-sm);
+}
+.table-insert:hover, .table-controls .btn:hover {
+  background: var(--color-surface-container-high);
+  color: var(--color-primary);
+  border-color: var(--color-primary);
+}
+.table-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: calc(var(--space-base) * 2);
+  margin-bottom: var(--gutter);
+  padding: calc(var(--space-base) * 2);
+  border: 1px solid var(--color-outline-variant);
+  border-radius: var(--radius);
+  background: var(--color-surface-container);
+}
+.table-controls__hint, .table-notice {
+  font-size: var(--text-label-sm);
+  color: var(--color-on-surface-variant);
+}
+.note-editor .tableWrapper {
+  max-width: 100%;
+  overflow-x: auto;
+  margin: var(--gutter) 0;
+}
+.note-editor .ProseMirror table {
+  border-collapse: collapse;
+  table-layout: auto;
+  width: 100%;
+}
+.note-editor .ProseMirror td, .note-editor .ProseMirror th {
+  min-width: 8rem;
+  border: 1px solid var(--color-outline-variant);
+  padding: calc(var(--space-base) * 2);
+  vertical-align: top;
+  position: relative;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.note-editor .ProseMirror th {
+  background: var(--color-surface-container-high);
+  font-weight: 600;
+}
+.note-editor .ProseMirror td p, .note-editor .ProseMirror th p { margin: 0; }
+.note-editor .ProseMirror .selectedCell::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--color-tertiary) 20%, transparent);
+}
+.table-controls .btn:focus-visible, .table-insert:focus-visible {
+  outline: 2px solid var(--color-tertiary);
+  outline-offset: 2px;
+}

@@ -338,3 +338,13 @@ describe("runSearch", () => {
     expect(response.results.length).toBeLessThanOrEqual(MAX_SEARCH_LIMIT);
   });
 });
+
+
+it("keeps table headers and formatted cell text searchable", () => {
+  const text = chunkNote({ path: "table", title: "Table", markdown:
+    "| Product | Notes |\n| --- | --- |\n| **Stout** | a\\|b and [[Home\\|Start]] |\n",
+  }).map((chunk) => chunk.text).join(" ");
+  expect(text).toContain("Product");
+  expect(text).toContain("Stout");
+  expect(text).toContain("a|b and Start");
+});

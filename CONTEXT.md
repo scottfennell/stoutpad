@@ -127,12 +127,22 @@ document model, rendered HTML) is derived from it and serialized back to Markdow
 on edit; Markdown is what git stores and what `GET /api/note`
 (`NOTE_PATH`/`NoteContentResponse`) returns, keyed by the note's `path` identity.
 The pure `core/markdown` parser turns it into a small block model (headings,
-paragraphs, bullet lists, and checkbox **task lists**) without touching the DOM,
+paragraphs, bullet lists, GFM **tables**, and checkbox **task lists**) without touching the DOM,
 and its inverse `serializeMarkdown` renders that model back to **canonical**
 CommonMark + GFM. "Canonical" is a strong promise: serialization is
 **deterministic** (same model → same bytes) and **idempotent** (re-parsing and
 re-serializing is byte-stable), so the same logical content always lands as the
 same file and edits produce small, meaningful git diffs.
+
+### Table
+
+A GFM pipe table in **canonical Markdown**: one header row, one delimiter row,
+and optional body rows. Cells hold raw inline Markdown; alignment belongs to
+columns (`none`, `left`, `center`, `right`). The **editor seam** maps it to real
+editable cells, with contextual row/column/header controls and horizontal
+scrolling. A completely empty header above body rows represents headerless
+editing (ADR 0014); all data rows remain in Markdown. Unsupported rich cell
+edits are rejected with feedback rather than silently losing formatting.
 
 ### Frontmatter
 

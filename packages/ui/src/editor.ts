@@ -27,6 +27,7 @@ import {
   type InlineMark,
   type MarkdownBlock,
   type MarkdownSpan,
+  type TableAlign,
   type WikiLink,
 } from "@stout/core";
 import type { ReactElement } from "react";
@@ -138,6 +139,23 @@ function blockToNode(block: MarkdownBlock): JSONContent {
         { type: "codeBlock", attrs: { language: block.language ?? null } },
         block.text.length > 0 ? [{ type: "text", text: block.text }] : [],
       );
+    case "table": {
+      // GFM requires a header. A blank header above data represents the editor's
+      // headerless table; omit that structural row in the editable view.
+      const hasHeader = block.header.some((cell) => cell !== "") || block.rows.length === 0;
+      const row = (cells: string[], header: boolean): JSONContent => ({
+        type: "tableRow",
+        content: cells.map((cell, column) => ({
+          type: header ? "tableHeader" : "tableCell",
+          attrs: { align: block.align[column] === "none" ? null : block.align[column] },
+          content: [paragraphNode(cell)],
+        })),
+      });
+      return { type: "table", content: [
+        ...(hasHeader ? [row(block.header, true)] : []),
+        ...block.rows.map((cells) => row(cells, false)),
+      ] };
+    }
     case "bulletList":
       return {
         type: "bulletList",
@@ -208,6 +226,23 @@ function nodeToMarkdown(node: JSONContent): string | null {
       return serializeMarkdown([
         { type: "codeBlock", language, text: plainText(node.content) },
       ]).trimEnd();
+    }
+    case "table": {
+      const rows = node.content ?? [];
+      const first = rows[0]?.content ?? [];
+      if (!first.length) return null;
+      const hasHeader = first.every((cell) => cell.type === "tableHeader");
+      const cells = (row: JSONContent): string[] => (row.content ?? []).map((cell) =>
+        (cell.content ?? []).map((paragraph) => inlineText(paragraph.content)).join(" "));
+      const align = first.map((_, column): TableAlign => {
+        const value = rows.map((row) => row.content?.[column]?.attrs?.align)
+          .find((value) => value === "left" || value === "center" || value === "right");
+        return value ?? "none";
+      });
+      return serializeMarkdown([{ type: "table", align,
+        header: hasHeader ? cells(rows[0]) : first.map(() => ""),
+        rows: (hasHeader ? rows.slice(1) : rows).map(cells),
+      }]).trimEnd();
     }
     case "bulletList":
       return (node.content ?? [])

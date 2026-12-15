@@ -184,3 +184,14 @@ describe("readSearchableNotes", () => {
     ]);
   });
 });
+
+
+it("persists and reloads canonical tables without losing cells or adjacent prose", async () => {
+  const engine = new InMemoryGitEngine();
+  const input = "Before\nName|Count\n:-|-:\n**bold** *italic* `code`|a\\|b\n|\n# After\n";
+  const saved = await writeNote(engine, "table", input);
+  expect(saved.markdown).toBe("Before\n\n| Name | Count |\n| :--- | ---: |\n| **bold** *italic* `code` | a\\|b |\n|  |  |\n\n# After\n");
+  expect(await readNote(engine, "table")).toEqual(saved);
+  await writeNote(engine, "table", saved.markdown);
+  expect(engine.commits).toHaveLength(1);
+});

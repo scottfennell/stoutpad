@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -21,6 +22,8 @@ vi.mock("mermaid", () => ({
 }));
 
 import { TipTapEditor, WikiLinkSuggestions } from "./TipTapEditor.js";
+import type { Editor } from "@tiptap/core";
+import { parseMarkdown } from "@stout/core";
 import type { WikiLinkContext } from "./editor.js";
 
 afterEach(() => {
@@ -205,4 +208,148 @@ describe("WikiLinkSuggestions", () => {
     fireEvent.mouseDown(screen.getByRole("button", { name: "Notes" }));
     expect(onPick).toHaveBeenCalledWith("Notes");
   });
+});
+
+
+describe("TipTapEditor tables", () => {
+  const markdown = "Before\n\n| Name | Count |\n| :--- | ---: |\n| **bold** | a\\|b |\n\nAfter\n";
+
+  async function mountTable() {
+    const onChange = vi.fn();
+    const view = render(<TipTapEditor markdown={markdown} onChange={onChange} />);
+    const dom = await waitFor(() => {
+      const found = document.querySelector<HTMLElement>(".tiptap");
+      expect(found?.querySelector("table")).toBeTruthy();
+      return found!;
+    });
+    const editor = (dom as HTMLElement & { editor: Editor }).editor;
+    const select = (element: Element) => act(() => {
+      editor.commands.setTextSelection(editor.view.posAtDOM(element, 0));
+    });
+    const savedTable = () => {
+      const saved = onChange.mock.calls.at(-1)![0] as string;
+      const table = parseMarkdown(saved).blocks.find((block) => block.type === "table");
+      if (!table || table.type !== "table") throw new Error("Expected saved table");
+      return { saved, table };
+    };
+    return { onChange, view, dom, editor, select, savedTable };
+  }
+
+  it("adds and removes rows/columns through accessible buttons and reloads the result", async () => {
+    const { onChange, view, dom, select, savedTable } = await mountTable();
+    expect(screen.queryByRole("group", { name: "Table controls" })).toBeNull();
+    select(dom.querySelector("td p")!);
+    await screen.findByRole("group", { name: "Table controls" });
+    expect(dom.querySelector(".tableWrapper table")).toBeTruthy();
+    expect(dom.querySelector("th")?.style.textAlign).toBe("left");
+    expect(dom.querySelectorAll("th")[1].style.textAlign).toBe("right");
+
+    fireEvent.click(screen.getByRole("button", { name: "Add row" }));
+    expect(dom.querySelectorAll("tr")).toHaveLength(3);
+    expect(savedTable().table.rows).toEqual([["**bold**", "a|b"], ["", ""]]);
+    fireEvent.click(screen.getByRole("button", { name: "Add column" }));
+    expect(dom.querySelectorAll("tr")[0].children).toHaveLength(3);
+    expect(savedTable().table.header).toEqual(["Name", "", "Count"]);
+    expect(savedTable().table.align).toEqual(["left", "none", "right"]);
+
+    select(dom.querySelectorAll("tr")[2].querySelector("p")!);
+    fireEvent.click(screen.getByRole("button", { name: "Delete row" }));
+    expect(dom.querySelectorAll("tr")).toHaveLength(2);
+    select(dom.querySelectorAll("tr")[1].children[1].querySelector("p")!);
+    fireEvent.click(screen.getByRole("button", { name: "Delete column" }));
+    expect(dom.querySelectorAll("tr")[0].children).toHaveLength(2);
+    expect(savedTable().saved).toBe(markdown);
+
+    // A real cell edit reaches Markdown, then survives a fresh editor mount.
+    select(dom.querySelectorAll("td p")[1]);
+    act(() => { (dom as HTMLElement & { editor: Editor }).editor.commands.insertContent("Edited "); });
+    const saved = savedTable().saved;
+    expect(saved).toContain("Edited a\\|b");
+    expect(saved).toContain("**bold**");
+    view.unmount();
+    render(<TipTapEditor markdown={saved} onChange={onChange} />);
+    await waitFor(() => expect(screen.getByText("Edited a|b")).toBeTruthy());
+    expect(screen.getByText("Before")).toBeTruthy();
+    expect(screen.getByText("After")).toBeTruthy();
+  });
+
+  it("toggles the header without dropping its text, and preserves headerless reloads", async () => {
+    const { view, dom, select, savedTable } = await mountTable();
+    select(dom.querySelector("td p")!);
+    fireEvent.click(await screen.findByRole("button", { name: "Toggle header row" }));
+    expect(dom.querySelectorAll("th")).toHaveLength(0);
+    expect(savedTable().table.header).toEqual(["", ""]);
+    expect(savedTable().table.rows[0]).toEqual(["Name", "Count"]);
+    const saved = savedTable().saved;
+    view.unmount();
+    const changes = vi.fn();
+    render(<TipTapEditor markdown={saved} onChange={changes} />);
+    await waitFor(() => expect(document.querySelectorAll("tr")).toHaveLength(2));
+    expect(document.querySelectorAll("th")).toHaveLength(0);
+    const nextDom = document.querySelector<HTMLElement>(".tiptap")!;
+    const nextEditor = (nextDom as HTMLElement & { editor: Editor }).editor;
+    act(() => { nextEditor.commands.setTextSelection(nextEditor.view.posAtDOM(nextDom.querySelector("td p")!, 0)); });
+    fireEvent.click(await screen.findByRole("button", { name: "Toggle header row" }));
+    expect(document.querySelectorAll("th")).toHaveLength(2);
+    expect(changes.mock.calls.at(-1)![0]).toBe(markdown);
+  });
+
+  it("keeps Tab/Shift+Tab navigation and offers Alt+F10 access to the controls", async () => {
+    const { dom, editor, select } = await mountTable();
+    select(dom.querySelector("td p")!);
+    fireEvent.keyDown(dom, { key: "Tab" });
+    expect(editor.state.selection.$from.parent.textContent).toBe("a|b");
+    fireEvent.keyDown(dom, { key: "Tab", shiftKey: true });
+    expect(editor.state.selection.$from.parent.textContent).toBe("bold");
+    fireEvent.keyDown(dom, { key: "F10", altKey: true });
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Add row" }));
+    select(dom.querySelectorAll(":scope > p")[1]);
+    expect(screen.queryByRole("group", { name: "Table controls" })).toBeNull();
+  });
+
+  it("rejects unsupported cell formatting visibly instead of silently discarding it", async () => {
+    const { dom, editor, select, onChange } = await mountTable();
+    select(dom.querySelectorAll("td p")[1]);
+    onChange.mockClear();
+    act(() => {
+      editor.commands.insertContent({ type: "text", text: "unsupported", marks: [{ type: "strike" }] });
+    });
+    expect(await screen.findByRole("status")).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toContain("This edit was not applied");
+    expect(dom.textContent).not.toContain("unsupported");
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("inserts a new editable table and omits editing controls in read-only mode", async () => {
+    const onChange = vi.fn();
+    const view = render(<TipTapEditor markdown="Hello" onChange={onChange} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Insert table" }));
+    expect(document.querySelectorAll("tr")).toHaveLength(3);
+    expect(onChange.mock.calls.at(-1)![0]).toContain("| --- | --- |");
+    view.rerender(<TipTapEditor markdown={markdown} editable={false} />);
+    expect(screen.queryByRole("button", { name: "Insert table" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Table controls" })).toBeNull();
+  });
+});
+
+it("retains alignment when new rows outlive the original table rows", async () => {
+  const onChange = vi.fn();
+  render(<TipTapEditor markdown={"| H | I |\n| :---: | ---: |\n| a | b |\n"} onChange={onChange} />);
+  const dom = await waitFor(() => {
+    const found = document.querySelector<HTMLElement>(".tiptap");
+    expect(found?.querySelector("td")).toBeTruthy();
+    return found!;
+  });
+  const editor = (dom as HTMLElement & { editor: Editor }).editor;
+  const selectRow = (row: number) => act(() => {
+    editor.commands.setTextSelection(editor.view.posAtDOM(dom.querySelectorAll("tr")[row].querySelector("p")!, 0));
+  });
+  selectRow(1);
+  fireEvent.click(await screen.findByRole("button", { name: "Add row" }));
+  selectRow(0);
+  fireEvent.click(screen.getByRole("button", { name: "Delete row" }));
+  selectRow(0);
+  fireEvent.click(screen.getByRole("button", { name: "Delete row" }));
+  expect(dom.querySelectorAll("tr")).toHaveLength(1);
+  expect(onChange.mock.calls.at(-1)![0]).toContain("| :---: | ---: |");
 });

@@ -175,6 +175,11 @@ function blocksToText(blocks: MarkdownBlock[]): string[] {
       case "paragraph":
         segments.push(inlineToText(block.text));
         break;
+      case "table":
+        for (const row of [block.header, ...block.rows]) {
+          segments.push(row.map(inlineToText).join(" "));
+        }
+        break;
       case "bulletList":
         for (const item of block.items) segments.push(inlineToText(item));
         break;
