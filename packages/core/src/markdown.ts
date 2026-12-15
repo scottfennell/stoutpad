@@ -9,7 +9,7 @@
  *
  * Scope for this slice (see `docs/adr/0002-editor-seam-and-tiptap.md`): the block
  * grammar Stout's editor renders today — headings, paragraphs, fenced code
- * blocks, bullet lists, and GFM-style task lists (checkboxes) — plus a minimal
+ * blocks, bullet lists, GFM pipe tables, and task lists (checkboxes) — plus a minimal
  * inline grammar (`**bold**`, `*italic*`, `` `code` ``, and `[[wikilinks]]`).
  * Nested lists are flattened to a single level and other constructs degrade to
  * paragraphs; richer grammar lands in later slices.
@@ -58,13 +58,17 @@ export interface TaskItem {
   text: string;
 }
 
+/** GFM alignment, one value per table column. */
+export type TableAlign = "none" | "left" | "center" | "right";
+
 /** A top-level block in a parsed note. */
 export type MarkdownBlock =
   | { type: "heading"; level: HeadingLevel; text: string }
   | { type: "paragraph"; text: string }
   | { type: "codeBlock"; language?: string; text: string }
   | { type: "bulletList"; items: string[] }
-  | { type: "taskList"; items: TaskItem[] };
+  | { type: "taskList"; items: TaskItem[] }
+  | { type: "table"; header: string[]; align: TableAlign[]; rows: string[][] };
 
 /**
  * Parsed YAML **frontmatter** — the small, supported subset Stout understands.
@@ -112,6 +116,56 @@ const HEADING = /^(#{1,6})\s+(.*)$/u;
 const TASK_ITEM = /^\s*[-*+]\s+\[([ xX])\]\s+(.*)$/u;
 const BULLET_ITEM = /^\s*[-*+]\s+(.*)$/u;
 const CODE_FENCE = /^(`{3,}|~{3,})([^`]*)$/u;
+
+/** Split the table escaping layer, leaving raw inline Markdown in each cell. */
+function tableCells(line: string): { cells: string[]; hasPipe: boolean } {
+  const source = line.trim();
+  const cells: string[] = [];
+  let cell = "";
+  let hasPipe = false;
+  let trailingPipe = false;
+  for (let i = 0; i < source.length; i++) {
+    const char = source[i];
+    if (char === "\\" && (source[i + 1] === "|" || source[i + 1] === "\\")) {
+      cell += source[++i];
+      trailingPipe = false;
+    } else if (char === "|") {
+      if (i !== 0) cells.push(cell.trim());
+      cell = "";
+      hasPipe = true;
+      trailingPipe = true;
+    } else {
+      cell += char;
+      trailingPipe = false;
+    }
+  }
+  if (!trailingPipe) cells.push(cell.trim());
+  if (cells.length === 0 && hasPipe) cells.push("");
+  return { cells, hasPipe };
+}
+
+function tableStart(
+  lines: string[],
+  index: number,
+): { header: string[]; align: TableAlign[] } | null {
+  const header = tableCells(lines[index]);
+  const delimiter = tableCells(lines[index + 1] ?? "").cells;
+  if (
+    !header.hasPipe || header.cells.length !== delimiter.length ||
+    !delimiter.every((cell) => /^:?-+:?$/u.test(cell))
+  ) return null;
+  return {
+    header: header.cells,
+    align: delimiter.map((cell): TableAlign => {
+      if (cell.startsWith(":")) return cell.endsWith(":") ? "center" : "left";
+      return cell.endsWith(":") ? "right" : "none";
+    }),
+  };
+}
+
+function startsOtherBlock(line: string): boolean {
+  return HEADING.test(line) || TASK_ITEM.test(line) || BULLET_ITEM.test(line) || CODE_FENCE.test(line);
+}
 
 /**
  * Parse a note's Markdown into the {@link MarkdownDocument} block model.
@@ -163,7 +217,8 @@ function parseBlocks(markdown: string): MarkdownBlock[] {
     flushList();
   };
 
-  for (const line of lines) {
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index];
     if (codeFence) {
       if (isClosingCodeFence(line, codeFence)) {
         blocks.push({
@@ -189,6 +244,31 @@ function parseBlocks(markdown: string): MarkdownBlock[] {
       flush();
       codeFence = openingFence;
       codeLines = [];
+      continue;
+    }
+
+    const table = tableStart(lines, index);
+    if (table) {
+      flush();
+      index++; // delimiter
+      const rows: string[][] = [];
+      while (index + 1 < lines.length) {
+        const next = lines[index + 1];
+        if (!next.trim() || startsOtherBlock(next)) break;
+        const row = tableCells(next);
+        if (!row.hasPipe && table.header.length !== 1) break;
+        rows.push(row.cells);
+        index++;
+      }
+      // Pad short rows, and retain surplus cells rather than silently dropping data.
+      const width = Math.max(table.header.length, ...rows.map((row) => row.length));
+      const pad = (row: string[]): string[] => Array.from({ length: width }, (_, i) => row[i] ?? "");
+      blocks.push({
+        type: "table",
+        header: pad(table.header),
+        align: Array.from({ length: width }, (_, i) => table.align[i] ?? "none"),
+        rows: rows.map(pad),
+      });
       continue;
     }
 
@@ -421,9 +501,20 @@ export function parseWikiLink(inner: string): WikiLink | null {
  */
 export function extractWikiLinks(markdown: string): WikiLink[] {
   const links: WikiLink[] = [];
-  for (const match of markdown.matchAll(WIKILINK)) {
-    const link = parseWikiLink(match[1]);
-    if (link) links.push(link);
+  const normalized = markdown.replace(/\r\n?/gu, "\n");
+  const { body } = parseFrontmatter(normalized);
+  // Table cells have already shed their escaping layer. Scanning the stored
+  // bytes directly would read [[Home\|Alias]] as a target ending in a backslash.
+  const sources = [normalized.slice(0, normalized.length - body.length),
+    ...parseBlocks(body).flatMap((block) => block.type === "table"
+      ? [...block.header, ...block.rows.flat()]
+      : [serializeBlock(block)]),
+  ];
+  for (const source of sources) {
+    for (const match of source.matchAll(WIKILINK)) {
+      const link = parseWikiLink(match[1]);
+      if (link) links.push(link);
+    }
   }
   return links;
 }
@@ -498,6 +589,19 @@ function serializeBlock(block: MarkdownBlock): string {
       return block.text;
     case "codeBlock":
       return serializeCodeBlock(block.text, block.language);
+    case "table": {
+      const width = Math.max(block.header.length, ...block.rows.map((row) => row.length));
+      if (width === 0) return "";
+      const row = (cells: string[]): string => `| ${Array.from({ length: width }, (_, i) =>
+        (cells[i] ?? "").replace(/\r\n?|\n/gu, " ").trim()
+          .replace(/\\/gu, "\\\\").replace(/\|/gu, "\\|"),
+      ).join(" | ")} |`;
+      const delimiters: Record<TableAlign, string> = {
+        none: "---", left: ":---", center: ":---:", right: "---:",
+      };
+      return [row(block.header), `| ${Array.from({ length: width }, (_, i) =>
+        delimiters[block.align[i] ?? "none"]).join(" | ")} |`, ...block.rows.map(row)].join("\n");
+    }
     case "bulletList":
       return block.items.map((item) => `- ${item}`).join("\n");
     case "taskList":
@@ -523,8 +627,8 @@ function serializeBlock(block: MarkdownBlock): string {
  * It is **deterministic** (no ambient state) and **idempotent**: feeding the
  * result back through {@link parseMarkdown} and serializing again is byte-stable
  * (`serialize(parse(serialize(x))) === serialize(x)`). Inline content is emitted
- * verbatim, so callers should pass the block model produced by
- * {@link parseMarkdown} (whose block text is already single-line and normalized).
+ * verbatim except for the table escaping layer. Callers should pass the model
+ * produced by {@link parseMarkdown} (whose block text is already single-line and normalized).
  *
  * When the document carries non-empty {@link Frontmatter}, a canonical `---`
  * YAML block is emitted first (one blank line separating it from the body), so

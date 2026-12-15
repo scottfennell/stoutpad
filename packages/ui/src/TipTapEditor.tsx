@@ -23,7 +23,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type ReactElement,
 } from "react";
-import { EditorContent, useEditor, type Editor } from "@tiptap/react";
+import { EditorContent, useEditor, useEditorState, type Editor } from "@tiptap/react";
 import { common, createLowlight } from "lowlight";
 import { mermaidGrammar } from "lowlight-mermaid";
 import StarterKit from "@tiptap/starter-kit";
@@ -43,6 +43,7 @@ import {
   WikiLinkDecoration,
   refreshWikiLinkDecorations,
 } from "./wikilink-decoration.js";
+import { tableExtensions } from "./table-extensions.js";
 
 const lowlight = createLowlight(common);
 lowlight.register({ mermaid: mermaidGrammar });
@@ -186,6 +187,8 @@ export function TipTapEditor({
   const titlesRef = useRef<string[]>([]);
   titlesRef.current = wikiLinks?.titles ?? [];
 
+  const [tableNotice, setTableNotice] = useState("");
+  const tableControlsRef = useRef<HTMLDivElement>(null);
   const [suggest, setSuggest] = useState<SuggestState | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
   const suggestRef = useRef<SuggestState | null>(null);
@@ -206,6 +209,13 @@ export function TipTapEditor({
 
   // ProseMirror-level key handling for the open popup (idiomatic + non-fighting).
   const handleKeyDown = useCallback((_view: unknown, event: KeyboardEvent): boolean => {
+    if (event.altKey && event.key === "F10") {
+      const button = tableControlsRef.current?.querySelector("button");
+      if (button) {
+        button.focus();
+        return true;
+      }
+    }
     const state = suggestRef.current;
     if (state === null) return false;
     switch (event.key) {
@@ -229,6 +239,9 @@ export function TipTapEditor({
   const extensions = useMemo(
     () => [
       ...BASE_EXTENSIONS,
+      ...tableExtensions(() => setTableNotice(
+        "This edit was not applied. Table cells support one paragraph with bold, italic, or code, one format at a time. Merged cells and rich blocks cannot be saved.",
+      )),
       WikiLinkDecoration.configure({ getResolve: () => resolveRef.current }),
     ],
     [],
@@ -246,6 +259,11 @@ export function TipTapEditor({
     },
     onCreate: ({ editor }) => renderPreviews(editor),
     onSelectionUpdate: ({ editor }) => refreshSuggest(editor),
+  });
+
+  const inTable = useEditorState({
+    editor,
+    selector: ({ editor }) => editor?.isActive("table") ?? false,
   });
 
   // Insert the chosen title as a `[[link]]`, replacing the in-progress `[[query`.
@@ -307,6 +325,27 @@ export function TipTapEditor({
       className="note-editor"
       onClick={handleClick}
     >
+      {editable && editor && (
+        <>
+          {!inTable && (
+            <button type="button" className="btn table-insert"
+              onClick={() => editor.chain().focus().insertTable({ rows: 3, cols: 2, withHeaderRow: true }).run()}>
+              Insert table
+            </button>
+          )}
+          {inTable && (
+            <div className="table-controls" role="group" aria-label="Table controls" ref={tableControlsRef}>
+              <button type="button" className="btn" onClick={() => editor.chain().focus().addRowAfter().run()}>Add row</button>
+              <button type="button" className="btn" onClick={() => editor.chain().focus().addColumnAfter().run()}>Add column</button>
+              <button type="button" className="btn" onClick={() => editor.chain().focus().deleteRow().run()}>Delete row</button>
+              <button type="button" className="btn" onClick={() => editor.chain().focus().deleteColumn().run()}>Delete column</button>
+              <button type="button" className="btn" onClick={() => editor.chain().focus().toggleHeaderRow().run()}>Toggle header row</button>
+              <span className="table-controls__hint">Alt+F10: table controls</span>
+            </div>
+          )}
+        </>
+      )}
+      {tableNotice && <p role="status" className="table-notice">{tableNotice}</p>}
       <EditorContent editor={editor} />
       {suggest !== null && (
         <WikiLinkSuggestions

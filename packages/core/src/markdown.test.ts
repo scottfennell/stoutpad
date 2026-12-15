@@ -375,3 +375,81 @@ describe("frontmatter canonicalization", () => {
     expect(canonicalizeMarkdown(input)).toBe(input);
   });
 });
+
+describe("GFM tables", () => {
+  it("parses optional outer pipes, all alignments, formatting, and empty cells", () => {
+    expect(parseMarkdown("Name | Left | Middle | Right\n- | :- | :-: | -:\n**b** | *i* | `c` |\n").blocks).toEqual([
+      { type: "table", header: ["Name", "Left", "Middle", "Right"],
+        align: ["none", "left", "center", "right"], rows: [["**b**", "*i*", "`c`", ""]] },
+    ]);
+  });
+
+  it("emits canonical delimiter widths, outer pipes, and spaces", () => {
+    expect(canonicalizeMarkdown("a|b|c|d\n-|:-|:-:|-:\n1|2|3|4")).toBe(
+      "| a | b | c | d |\n| --- | :--- | :---: | ---: |\n| 1 | 2 | 3 | 4 |\n",
+    );
+  });
+
+  it("escapes literal pipes and backslashes once and normalizes cell newlines", () => {
+    const doc: MarkdownDocument = { blocks: [{ type: "table", header: ["a|b", "path"],
+      align: ["none", "right"], rows: [["**x|y**", "a\\|b\r\nc\\d"]] }] };
+    const canonical = serializeMarkdown(doc);
+    expect(canonical).toContain("| a\\|b | path |");
+    expect(canonical).toContain("**x\\|y**");
+    expect(parseMarkdown(canonical).blocks).toEqual([{ ...doc.blocks[0], rows: [["**x|y**", "a\\|b c\\d"]] }]);
+    expect(canonicalizeMarkdown(canonical)).toBe(canonical);
+  });
+
+  it("keeps escaped pipes inside inline code, wikilinks, and formatted cells", () => {
+    const markdown = "| **a\\|b** | `x\\|y` | [[Home\\|Start]] |\n| --- | --- | --- |\n|  | *i* |  |\n";
+    expect(parseMarkdown(markdown).blocks).toEqual([{ type: "table",
+      header: ["**a|b**", "`x|y`", "[[Home|Start]]"], align: ["none", "none", "none"], rows: [["", "*i*", ""]] }]);
+    expect(canonicalizeMarkdown(markdown)).toBe(markdown);
+  });
+
+  it("pads ragged rows and retains surplus cells instead of discarding them", () => {
+    expect(parseMarkdown("a|b\n-|-\nx|y|z\nq|\n").blocks).toEqual([{ type: "table",
+      header: ["a", "b", ""], align: ["none", "none", "none"], rows: [["x", "y", "z"], ["q", "", ""]] }]);
+  });
+
+  it("supports a header-only table, empty cells and one-column tables", () => {
+    for (const markdown of ["| a |\n| --- |\n", "|  |  |\n| --- | --- |\n|  |  |\n", "| a |\n| --- |\nb\n"]) {
+      expect(parseMarkdown(markdown).blocks[0].type).toBe("table");
+      const canonical = canonicalizeMarkdown(markdown);
+      expect(canonicalizeMarkdown(canonical)).toBe(canonical);
+    }
+  });
+
+  it("separates adjacent paragraphs, headings, lists, fences, and tables", () => {
+    const input = "Before\na|b\n-|-\nx|y\n# After\n- item\nc|d\n-|-\n```\n| not | a table |\n```\nEnd";
+    const doc = parseMarkdown(input);
+    expect(doc.blocks.map((block) => block.type)).toEqual([
+      "paragraph", "table", "heading", "bulletList", "table", "codeBlock", "paragraph",
+    ]);
+    const canonical = serializeMarkdown(doc);
+    expect(canonical).toContain("Before\n\n| a | b |");
+    expect(canonicalizeMarkdown(canonical)).toBe(canonical);
+  });
+
+  it.each(["a\\|b\n---\n", "a|b\n-|bad\n", "a|b\n---\n", "a|b\n:|---\n"])(
+    "leaves invalid table syntax as prose: %s", (input) => {
+      expect(parseMarkdown(input).blocks.every((block) => block.type !== "table")).toBe(true);
+    },
+  );
+});
+
+
+it("keeps delimiter-like body rows inside the table across canonicalization", () => {
+  const markdown = "| H | I |\n| --- | --- |\n| a | b |\n| --- | :---: |\n";
+  expect(parseMarkdown(markdown).blocks).toHaveLength(1);
+  expect(canonicalizeMarkdown(markdown)).toBe(markdown);
+});
+
+
+it("extracts wikilinks from decoded table cells in document order", () => {
+  const markdown = "Before [[First]]\n\n| [[Home\\|Start]] | Header |\n| --- | --- |\n| [[Second]] | [[Last\\|End]] |\n\nAfter [[Final]]\n";
+  expect(extractWikiLinks(markdown)).toEqual([
+    { target: "First" }, { target: "Home", alias: "Start" },
+    { target: "Second" }, { target: "Last", alias: "End" }, { target: "Final" },
+  ]);
+});

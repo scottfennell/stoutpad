@@ -200,3 +200,43 @@ describe("scanWikiLinks", () => {
     expect(scanWikiLinks("before [[ ]] after")).toEqual([]);
   });
 });
+
+describe("table bridge", () => {
+  const markdown = "Before\n\n| Name | Count | State | Other |\n| :--- | ---: | :---: | --- |\n| **bold** *italic* `code` | a\\|b |  | [[Home\\|Start]] |\n\n# After\n";
+
+  it("maps header and body cells to paragraphs with inline marks and alignment", () => {
+    const table = markdownToTipTapDoc(markdown).content![1];
+    expect(table.type).toBe("table");
+    expect(table.content![0].type).toBe("tableRow");
+    expect(table.content![0].content!.map((cell) => cell.type)).toEqual(Array(4).fill("tableHeader"));
+    const body = table.content![1].content!;
+    expect(body.map((cell) => cell.attrs?.align)).toEqual(["left", "right", "center", null]);
+    expect(body[0]).toEqual({ type: "tableCell", attrs: { align: "left" }, content: [{
+      type: "paragraph", content: [
+        { type: "text", text: "bold", marks: [{ type: "bold" }] },
+        { type: "text", text: " " },
+        { type: "text", text: "italic", marks: [{ type: "italic" }] },
+        { type: "text", text: " " },
+        { type: "text", text: "code", marks: [{ type: "code" }] },
+      ],
+    }] });
+    expect(body[1].content![0].content![0].text).toBe("a|b");
+    expect(body[2].content).toEqual([{ type: "paragraph" }]);
+  });
+
+  it("preserves Markdown bytes through save/reload, including surrounding blocks", () => {
+    const saved = tipTapDocToMarkdown(markdownToTipTapDoc(markdown));
+    expect(saved).toBe(markdown);
+    expect(tipTapDocToMarkdown(markdownToTipTapDoc(saved))).toBe(saved);
+  });
+
+  it("stores a headerless table with an empty GFM header without promoting data", () => {
+    const table = markdownToTipTapDoc("| H |\n| :---: |\n| Data |\n").content![0];
+    table.content![0].content![0].type = "tableCell";
+    const doc = { type: "doc", content: [table] };
+    const saved = tipTapDocToMarkdown(doc);
+    expect(saved).toBe("|  |\n| :---: |\n| H |\n| Data |\n");
+    expect(markdownToTipTapDoc(saved)).toEqual(doc);
+    expect(tipTapDocToMarkdown(markdownToTipTapDoc(saved))).toBe(saved);
+  });
+});
