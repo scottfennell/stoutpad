@@ -126,7 +126,7 @@ function tableCells(line: string): { cells: string[]; hasPipe: boolean } {
   let trailingPipe = false;
   for (let i = 0; i < source.length; i++) {
     const char = source[i];
-    if (char === "\\" && (source[i + 1] === "|" || source[i + 1] === "\\")) {
+    if (char === "\\" && source[i + 1] === "|") {
       cell += source[++i];
       trailingPipe = false;
     } else if (char === "|") {
@@ -594,7 +594,7 @@ function serializeBlock(block: MarkdownBlock): string {
       if (width === 0) return "";
       const row = (cells: string[]): string => `| ${Array.from({ length: width }, (_, i) =>
         (cells[i] ?? "").replace(/\r\n?|\n/gu, " ").trim()
-          .replace(/\\/gu, "\\\\").replace(/\|/gu, "\\|"),
+          .replace(/\|/gu, "\\|"),
       ).join(" | ")} |`;
       const delimiters: Record<TableAlign, string> = {
         none: "---", left: ":---", center: ":---:", right: "---:",

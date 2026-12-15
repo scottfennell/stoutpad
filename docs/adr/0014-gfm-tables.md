@@ -25,10 +25,10 @@ silently lose content when saved as a pipe table.
 - Serialize outer pipes and one space around every cell, a delimiter row using
   `---` / `:---` / `:---:` / `---:`, one blank line between blocks, and one final
   newline. Cell newlines become spaces; surrounding cell whitespace is trimmed.
-- Decode the table escaping layer (`\|` → literal pipe, `\\` → backslash) before
-  parsing inline Markdown; encode it exactly once on output, including inside
-  code and wikilinks. Escaping backslashes as well makes backslash/pipe runs
-  unambiguous and byte-stable across repeated saves.
+- Decode the table escaping layer (`\|` → literal pipe) before parsing inline
+  Markdown; encode pipes exactly once on output, including inside code and
+  wikilinks. Other backslashes remain raw inline Markdown, including in code
+  spans where they are literal. This matches GFM's pipe unescaping behavior.
 - Pad missing cells. Expand the header/alignment with empty/unaligned columns
   for surplus body cells, preserving content instead of dropping it as GFM
   renderers commonly do. Mismatched header/delimiter widths remain prose.

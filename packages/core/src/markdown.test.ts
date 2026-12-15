@@ -390,7 +390,7 @@ describe("GFM tables", () => {
     );
   });
 
-  it("escapes literal pipes and backslashes once and normalizes cell newlines", () => {
+  it("escapes literal pipes once, preserves backslashes, and normalizes cell newlines", () => {
     const doc: MarkdownDocument = { blocks: [{ type: "table", header: ["a|b", "path"],
       align: ["none", "right"], rows: [["**x|y**", "a\\|b\r\nc\\d"]] }] };
     const canonical = serializeMarkdown(doc);
@@ -452,4 +452,10 @@ it("extracts wikilinks from decoded table cells in document order", () => {
     { target: "First" }, { target: "Home", alias: "Start" },
     { target: "Second" }, { target: "Last", alias: "End" }, { target: "Final" },
   ]);
+});
+
+
+it("preserves raw backslashes in table code spans and repeated backslash runs", () => {
+  const markdown = "| Code | Path |\n| --- | --- |\n| `C:\\dir\\\\file` | a\\\\b |\n";
+  expect(canonicalizeMarkdown(markdown)).toBe(markdown);
 });
