@@ -478,23 +478,61 @@ function PromptDialog({
   );
 }
 
+const collapsedTreeKey = "stout:collapsed-tree-nodes";
+
+function readCollapsedTree(): Set<string> {
+  try {
+    const stored: unknown = JSON.parse(localStorage.getItem(collapsedTreeKey) ?? "[]");
+    return new Set(Array.isArray(stored) ? stored.filter((path): path is string => typeof path === "string") : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function isAncestor(path: string, selected: string | null): boolean {
+  return selected !== null && selected !== path && (path === "" || selected.startsWith(`${path}/`));
+}
+
 function NoteTreeItem({
   node,
   selectedPath,
   onSelect,
   onMutate,
+  collapsed,
+  onToggle,
 }: {
   node: NoteNode;
   selectedPath: string | null;
   onSelect: (path: string) => void;
   onMutate: (kind: TreeMutation, node: NoteNode) => void;
+  collapsed: Set<string>;
+  onToggle: (path: string) => void;
 }) {
   const isSelected = selectedPath === node.path;
   const isRoot = node.path === "";
   const NodeGlyph = isRoot ? HomeIcon : node.kind === "parent" ? FolderIcon : NoteIcon;
+  const hasChildren = node.kind === "parent" && node.children.length > 0;
+  const containsSelection = isAncestor(node.path, selectedPath);
+  const isCollapsed = collapsed.has(node.path) && !containsSelection;
   return (
     <li>
       <span className="tree__row" data-selected={isSelected}>
+        {hasChildren && (
+          <button
+            type="button"
+            className="tree__disclosure"
+            aria-label={`${isCollapsed ? "Expand" : "Collapse"} ${node.title}`}
+            aria-expanded={!isCollapsed}
+            aria-disabled={containsSelection || undefined}
+            title={containsSelection ? "Contains the open note" : undefined}
+            onClick={(event) => {
+              event.stopPropagation();
+              if (!containsSelection) onToggle(node.path);
+            }}
+          >
+            {isCollapsed ? <ChevronRightIcon size={12} /> : <ChevronDownIcon size={12} />}
+          </button>
+        )}
         <span className="tree__node-icon" aria-hidden="true">
           <NodeGlyph size={14} />
         </span>
@@ -541,7 +579,7 @@ function NoteTreeItem({
           )}
         </span>
       </span>
-      {node.children.length > 0 && (
+      {node.children.length > 0 && !isCollapsed && (
         <ul className="tree">
           {node.children.map((child) => (
             <NoteTreeItem
@@ -550,6 +588,8 @@ function NoteTreeItem({
               selectedPath={selectedPath}
               onSelect={onSelect}
               onMutate={onMutate}
+              collapsed={collapsed}
+              onToggle={onToggle}
             />
           ))}
         </ul>
@@ -601,6 +641,7 @@ function NavPanel({
   fetchImpl?: typeof fetch;
 }) {
   const [error, setError] = useState<string | null>(null);
+  const [collapsed, setCollapsed] = useState(readCollapsedTree);
   // The in-app prompt dialog. We can't use window.prompt() — it's unsupported
   // in the Electron renderer (and blocks the event loop in the browser) — so a
   // pending mutation opens a small modal that collects the name/target.
@@ -669,6 +710,28 @@ function NavPanel({
 
   const root = treeResult.state === "ready" ? treeResult.tree.root : null;
 
+  useEffect(() => {
+    if (root === null) return;
+    const valid = new Set<string>();
+    const visit = (node: NoteNode): void => {
+      if (node.kind === "parent" && node.children.length > 0) valid.add(node.path);
+      node.children.forEach(visit);
+    };
+    visit(root);
+    const next = new Set([...collapsed].filter((path) => valid.has(path) && !isAncestor(path, selectedPath)));
+    if (next.size !== collapsed.size) setCollapsed(next);
+    try { localStorage.setItem(collapsedTreeKey, JSON.stringify([...next])); } catch { /* storage may be unavailable */ }
+  }, [root, selectedPath, collapsed]);
+
+  const toggleTree = (path: string): void => {
+    setCollapsed((previous) => {
+      const next = new Set(previous);
+      if (next.has(path)) next.delete(path);
+      else next.add(path);
+      return next;
+    });
+  };
+
   return (
     <>
     <aside
@@ -717,6 +780,8 @@ function NavPanel({
                   selectedPath={selectedPath}
                   onSelect={onSelect}
                   onMutate={handleMutate}
+                  collapsed={collapsed}
+                  onToggle={toggleTree}
                 />
               </ul>
             )}
