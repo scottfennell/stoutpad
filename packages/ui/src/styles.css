@@ -383,6 +383,32 @@ body {
   border-left-color: var(--color-primary);
 }
 
+.tree__disclosure {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 24px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--color-on-surface-variant);
+  cursor: pointer;
+}
+.tree__disclosure:hover:not([aria-disabled="true"]) {
+  color: var(--color-primary);
+  background: var(--color-surface-container);
+}
+.tree__disclosure:focus-visible {
+  outline: 2px solid var(--color-tertiary);
+  outline-offset: -2px;
+}
+.tree__disclosure[aria-disabled="true"] {
+  cursor: default;
+}
 .tree__node-icon {
   display: inline-flex;
   align-items: center;

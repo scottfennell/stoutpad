@@ -129,6 +129,44 @@ const WikiLinkProbe: EditorComponent = ({ wikiLinks }) => (
 );
 
 describe("App", () => {
+  it("toggles children without selecting the parent and persists across remounts", async () => {
+    stubApi({ [HEALTH_PATH]: health, [TREE_PATH]: tree });
+    const view = render(<App Editor={FakeEditor} />);
+    const toggle = await screen.findByRole("button", { name: "Collapse Projects" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(toggle);
+    expect(screen.queryByRole("button", { name: "Ideas" })).toBeNull();
+    expect(screen.getByTestId("note-empty")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Expand Projects" }).getAttribute("aria-expanded")).toBe("false");
+    await waitFor(() => expect(localStorage.getItem("stout:collapsed-tree-nodes")).toBe('["projects"]'));
+    view.unmount();
+    render(<App Editor={FakeEditor} />);
+    const expand = await screen.findByRole("button", { name: "Expand Projects" });
+    expect(screen.queryByRole("button", { name: "Ideas" })).toBeNull();
+    fireEvent.click(expand);
+    expect(screen.getByRole("button", { name: "Ideas" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Collapse Projects" }).getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("opens collapsed ancestors when a search result selects a nested note", async () => {
+    localStorage.setItem("stout:collapsed-tree-nodes", JSON.stringify(["", "projects", "stale"]));
+    stubApi({
+      [HEALTH_PATH]: health,
+      [TREE_PATH]: tree,
+      [`${SEARCH_PATH}?q=ideas`]: { query: "ideas", mode: "keyword", results: [{ path: "projects/ideas", title: "Ideas", snippet: "", score: 1 }] },
+      [`${NOTE_PATH}?path=projects%2Fideas`]: { path: "projects/ideas", file: "projects/ideas.md", markdown: "# Ideas\n" },
+    });
+    render(<App Editor={FakeEditor} debounceMs={0} />);
+    await screen.findByRole("button", { name: "Expand Home" });
+    fireEvent.change(screen.getByTestId("search-input"), { target: { value: "ideas" } });
+    fireEvent.click(await screen.findByTestId("search-result"));
+    const selected = await within(screen.getByRole("navigation", { name: "Notes" })).findByRole("button", { name: "Ideas" });
+    expect(selected.getAttribute("aria-current")).toBe("true");
+    expect(screen.getByRole("button", { name: "Collapse Home" }).getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByRole("button", { name: "Collapse Projects" }).getAttribute("aria-expanded")).toBe("true");
+    await waitFor(() => expect(localStorage.getItem("stout:collapsed-tree-nodes")).toBe("[]"));
+  });
+
   it("renders the health result returned by the server", async () => {
     stubApi({ [HEALTH_PATH]: health, [TREE_PATH]: tree });
 
