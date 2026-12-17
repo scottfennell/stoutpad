@@ -15,7 +15,17 @@ The whole UI shell: a **three-panel** layout — left **navigation panel** (bran
 header + editor), and right **contextual utilities panel** — that collapses to a
 **single focused column** on a narrow viewport, where a bottom tab switcher
 chooses which one panel (navigation / editor / context) is shown and opening a
-note focuses the editor. Styled by the **Technical Umber** design system
+note focuses the editor. On desktop each side panel has two states:
+**expanded** (the full panel) and a **rail** — a persistent single-icon-width
+column (~48px) pinned to the screen edge that keeps the panel's expand/collapse
+control within reach. The layout controls live **inside** the panels they
+control: the navigation rail expands the navigation panel, the context rail
+expands the context panel, and the **wide-note** toggle sits in the note header
+next to the metadata control (there is no top workspace toolbar). The panel
+states are view preferences kept in `localStorage` (`stout.workspace.v1`), not
+repository state, and they are desktop-only presentation: the mobile tab
+switcher always keeps access to every panel. Styled by the **Technical Umber**
+design system
 (`DESIGN.md`): one global stylesheet of palette / type / radius / spacing tokens,
 imported only at the app entry (`main.tsx`), so the shipped app is themed while
 component tests render unstyled and keep asserting on structure, not pixels.

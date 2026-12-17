@@ -599,16 +599,21 @@ function NoteTreeItem({
 }
 
 /** The Stout brand lockup at the top of the navigation panel. */
-function BrandHeader() {
+function BrandHeader({ expanded, onToggle }: { expanded: boolean; onToggle: () => void }) {
   return (
     <div className="brand">
       <div className="brand__mark" aria-hidden="true">
         <BrandIcon size={18} />
       </div>
-      <div>
+      <div className="brand__text">
         <h1 className="brand__name">Stout</h1>
         <p className="brand__sub">Personal Notes</p>
       </div>
+      <button type="button" className="panel-toggle desktop-control"
+        aria-label={expanded ? "Collapse navigation" : "Expand navigation"}
+        aria-expanded={expanded} aria-controls="workspace-navigation-content" onClick={onToggle}>
+        <NavigationIcon />
+      </button>
     </div>
   );
 }
@@ -622,6 +627,8 @@ function BrandHeader() {
 function NavPanel({
   treeResult,
   selectedPath,
+  expanded,
+  onToggle,
   onSelect,
   onReload,
   onCreateTopLevel,
@@ -630,6 +637,8 @@ function NavPanel({
 }: {
   treeResult: TreeFetched;
   selectedPath: string | null;
+  expanded: boolean;
+  onToggle: () => void;
   onSelect: (path: string) => void;
   onReload: () => void;
   /**
@@ -741,10 +750,10 @@ function NavPanel({
       aria-label="Navigation"
     >
       <div className="nav__header">
-        <BrandHeader />
+        <BrandHeader expanded={expanded} onToggle={onToggle} />
         <button
           type="button"
-          className="btn btn--primary"
+          className="btn btn--primary nav__new"
           disabled={root === null || onCreateTopLevel === undefined}
           onClick={() => {
             if (onCreateTopLevel === undefined) return;
@@ -757,7 +766,7 @@ function NavPanel({
           New Note
         </button>
       </div>
-      <div className="panel__scroll">
+      <div className="panel__scroll nav__content" id="workspace-navigation-content">
         <div className="nav__body">
           <SearchPanel onSelect={onSelect} debounceMs={debounceMs} fetchImpl={fetchImpl} />
           <nav aria-label="Notes">
@@ -905,6 +914,8 @@ function NotePanel({
   debounceMs,
   wikiLinks,
   fetchImpl,
+  wide,
+  onToggleWide,
   metadataOpen,
   onMetadataOpenChange,
   titleFocusPath,
@@ -919,6 +930,8 @@ function NotePanel({
   debounceMs?: number;
   wikiLinks?: WikiLinkContext;
   fetchImpl?: typeof fetch;
+  wide: boolean;
+  onToggleWide: () => void;
   metadataOpen: boolean;
   onMetadataOpenChange: (open: boolean) => void;
   /** The note whose Title field should take the caret (a freshly created one). */
@@ -955,6 +968,8 @@ function NotePanel({
           debounceMs={debounceMs}
           wikiLinks={wikiLinks}
           fetchImpl={fetchImpl}
+          wide={wide}
+          onToggleWide={onToggleWide}
           metadataOpen={metadataOpen}
           onMetadataOpenChange={onMetadataOpenChange}
           titleFocus={titleFocusPath === result.note.path}
@@ -1130,6 +1145,8 @@ function NoteHeader({
   breadcrumbs,
   created,
   updated,
+  wide,
+  onToggleWide,
   metadataOpen,
   onToggleMetadata,
   onSelect,
@@ -1140,6 +1157,8 @@ function NoteHeader({
   breadcrumbs: BreadcrumbSegment[];
   created?: string;
   updated?: string;
+  wide: boolean;
+  onToggleWide: () => void;
   metadataOpen: boolean;
   onToggleMetadata: () => void;
   onSelect: (path: string) => void;
@@ -1175,18 +1194,23 @@ function NoteHeader({
             </span>
           ))}
         </nav>
-        <button
-          type="button"
-          className="metadata-toggle"
-          data-testid="metadata-toggle"
-          aria-expanded={metadataOpen}
-          aria-controls="note-metadata-editor"
-          onClick={onToggleMetadata}
-        >
-          <MetadataIcon size={14} />
-          Metadata
-          <ChevronDownIcon size={12} className={metadataOpen ? "is-open" : ""} />
-        </button>
+        <div className="note-header__actions">
+          <button type="button" className="btn btn--layout" aria-pressed={wide} onClick={onToggleWide}>
+            <WideIcon size={13} /> Wide note
+          </button>
+          <button
+            type="button"
+            className="metadata-toggle"
+            data-testid="metadata-toggle"
+            aria-expanded={metadataOpen}
+            aria-controls="note-metadata-editor"
+            onClick={onToggleMetadata}
+          >
+            <MetadataIcon size={14} />
+            Metadata
+            <ChevronDownIcon size={12} className={metadataOpen ? "is-open" : ""} />
+          </button>
+        </div>
       </div>
       {hasDates && (
         <div className="note-dates" data-testid="note-dates">
@@ -1263,6 +1287,8 @@ function LoadedNote({
   debounceMs,
   wikiLinks,
   fetchImpl,
+  wide,
+  onToggleWide,
   metadataOpen,
   onMetadataOpenChange,
   titleFocus,
@@ -1277,6 +1303,8 @@ function LoadedNote({
   debounceMs?: number;
   wikiLinks?: WikiLinkContext;
   fetchImpl?: typeof fetch;
+  wide: boolean;
+  onToggleWide: () => void;
   metadataOpen: boolean;
   onMetadataOpenChange: (open: boolean) => void;
   /** Whether this note's Title field should take the caret. */
@@ -1418,6 +1446,8 @@ function LoadedNote({
         breadcrumbs={breadcrumbs}
         created={frontmatter?.created}
         updated={frontmatter?.updated}
+        wide={wide}
+        onToggleWide={onToggleWide}
         metadataOpen={metadataOpen}
         onToggleMetadata={() => onMetadataOpenChange(!metadataOpen)}
         onSelect={onSelect}
@@ -1810,6 +1840,8 @@ function HealthSection({ health }: { health: Fetched }) {
  * and links (link graph) — plus service health. Empty until a note is open.
  */
 function UtilityPanel({
+  expanded,
+  onToggle,
   selected,
   noteResult,
   treeResult,
@@ -1818,6 +1850,8 @@ function UtilityPanel({
   health,
   journal,
 }: {
+  expanded: boolean;
+  onToggle: () => void;
   selected: string | null;
   noteResult: NoteFetched;
   treeResult: TreeFetched;
@@ -1871,8 +1905,15 @@ function UtilityPanel({
       data-testid="utility-panel"
       aria-label="Note context"
     >
-      <div className="utility__header"><ContextIcon size={13} />Context</div>
-      <div className="panel__scroll">
+      <div className="utility__header">
+        <span className="utility__title"><ContextIcon size={13} />Context</span>
+        <button type="button" className="panel-toggle desktop-control"
+          aria-label={expanded ? "Collapse context" : "Expand context"}
+          aria-expanded={expanded} aria-controls="workspace-context-content" onClick={onToggle}>
+          <ContextIcon />
+        </button>
+      </div>
+      <div className="panel__scroll utility__content" id="workspace-context-content">
         <div className="utility__body">
           <JournalCalendar
             month={journal.month}
@@ -1951,7 +1992,7 @@ function MobileTabs({
 }
 
 type WorkspacePreferences = { navigation: boolean; context: boolean; wide: boolean };
-const defaultWorkspace: WorkspacePreferences = { navigation: true, context: true, wide: false };
+const defaultWorkspace: WorkspacePreferences = { navigation: false, context: true, wide: false };
 const workspaceKey = "stout.workspace.v1";
 function readWorkspace(): WorkspacePreferences {
   try {
@@ -2288,25 +2329,12 @@ export function App({
   return (
     <div className="app-shell" data-mobile-pane={mobilePane}
       data-navigation={workspace.navigation} data-context={workspace.context} data-wide={workspace.wide}>
-      <header className="workspace-toolbar">
-        <span className="workspace-toolbar__brand">Stoutpad</span>
-        <div role="group" aria-label="Workspace layout" className="workspace-controls">
-          <button type="button" className="btn btn--layout desktop-control" aria-pressed={workspace.navigation}
-            aria-controls="workspace-navigation" onClick={() => toggleWorkspace("navigation")}>
-            <NavigationIcon size={13} /> Navigation
-          </button>
-          <button type="button" className="btn btn--layout" aria-pressed={workspace.wide}
-            onClick={() => toggleWorkspace("wide")}><WideIcon size={13} /> Wide note</button>
-          <button type="button" className="btn btn--layout desktop-control" aria-pressed={workspace.context}
-            aria-controls="workspace-context" onClick={() => toggleWorkspace("context")}>
-            <ContextIcon size={13} /> Context
-          </button>
-        </div>
-      </header>
       <div className="workspace">
         <NavPanel
           treeResult={treeResult}
           selectedPath={selected}
+          expanded={workspace.navigation}
+          onToggle={() => toggleWorkspace("navigation")}
           onSelect={selectNote}
           onReload={reloadTree}
           onCreateTopLevel={createTopLevelNote}
@@ -2333,6 +2361,8 @@ export function App({
               debounceMs={debounceMs}
               wikiLinks={wikiLinks}
               fetchImpl={fetchImpl}
+              wide={workspace.wide}
+              onToggleWide={() => toggleWorkspace("wide")}
               metadataOpen={metadataOpen}
               onMetadataOpenChange={setMetadataOpen}
               titleFocusPath={titleFocusPath}
@@ -2343,6 +2373,8 @@ export function App({
           </div>
         </main>
         <UtilityPanel
+          expanded={workspace.context}
+          onToggle={() => toggleWorkspace("context")}
           selected={selected}
           noteResult={noteResult}
           treeResult={treeResult}
