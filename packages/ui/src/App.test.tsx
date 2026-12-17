@@ -1184,29 +1184,59 @@ describe("App conflict notifications", () => {
 
 
 describe("workspace preferences", () => {
-  it("collapses both sidebars, expands note width, and restores choices after remount", () => {
-    stubApi({ [HEALTH_PATH]: health, [TREE_PATH]: tree });
-    const { unmount } = render(<App />);
-    for (const name of ["Navigation", "Context", "Wide note"]) {
-      fireEvent.click(screen.getByRole("button", { name }));
-    }
-    expect(document.querySelector(".app-shell")?.getAttribute("data-navigation")).toBe("false");
+  const note: NoteContentResponse = { path: "notes", file: "notes.md", markdown: "# Notes\n" };
+
+  it("places controls in their panels and persists their states after remount", async () => {
+    stubApi({ [HEALTH_PATH]: health, [TREE_PATH]: tree, [`${NOTE_PATH}?path=notes`]: note });
+    const { unmount } = render(<App Editor={FakeEditor} />);
+    expect(document.querySelector(".workspace-toolbar")).toBeNull();
+    const shell = document.querySelector(".app-shell")!;
+    expect(shell.getAttribute("data-navigation")).toBe("false");
+    expect(shell.getAttribute("data-context")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "Expand navigation" }));
+    expect(shell.getAttribute("data-navigation")).toBe("true");
+    expect(screen.getByRole("button", { name: "Collapse navigation" }).getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "Collapse context" }));
+    expect(shell.getAttribute("data-context")).toBe("false");
+    expect(screen.getByRole("button", { name: "Expand context" }).getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(screen.getByRole("button", { name: "Expand context" }));
+    expect(shell.getAttribute("data-context")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "Collapse context" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Notes" }));
+    const wide = await screen.findByRole("button", { name: "Wide note" });
+    expect(wide.closest(".note-header")).toBeTruthy();
+    fireEvent.click(wide);
+    expect(wide.getAttribute("aria-pressed")).toBe("true");
+    unmount();
+    render(<App Editor={FakeEditor} />);
+    expect(document.querySelector(".app-shell")?.getAttribute("data-navigation")).toBe("true");
     expect(document.querySelector(".app-shell")?.getAttribute("data-context")).toBe("false");
     expect(document.querySelector(".app-shell")?.getAttribute("data-wide")).toBe("true");
-    unmount();
-    render(<App />);
-    expect(screen.getByRole("button", { name: "Navigation" }).getAttribute("aria-pressed")).toBe("false");
-    expect(screen.getByRole("button", { name: "Wide note" }).getAttribute("aria-pressed")).toBe("true");
-    // Mobile access remains present even when both desktop panels are collapsed.
-    expect(screen.getByRole("tab", { name: "Navigation" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Navigation" }));
-    expect(screen.getByRole("button", { name: "Navigation" }).getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "Collapse navigation" }));
+    expect(screen.getByRole("button", { name: "Expand navigation" })).toBeTruthy();
   });
+
+  it("loads legacy booleans and keeps mobile tabs working", () => {
+    localStorage.setItem("stout.workspace.v1", JSON.stringify({ navigation: true, context: false, wide: false }));
+    stubApi({ [HEALTH_PATH]: health, [TREE_PATH]: tree });
+    render(<App />);
+    const shell = document.querySelector(".app-shell")!;
+    expect(shell.getAttribute("data-navigation")).toBe("true");
+    expect(shell.getAttribute("data-context")).toBe("false");
+    for (const [name, pane] of [["Navigation", "nav"], ["Context", "utility"], ["Editor", "editor"]]) {
+      const tab = screen.getByRole("tab", { name });
+      fireEvent.click(tab);
+      expect(tab.getAttribute("aria-selected")).toBe("true");
+      expect(shell.getAttribute("data-mobile-pane")).toBe(pane);
+    }
+  });
+
   it("recovers from malformed stored preferences", () => {
     localStorage.setItem("stout.workspace.v1", "invalid");
     stubApi({ [HEALTH_PATH]: health, [TREE_PATH]: tree });
     render(<App />);
-    expect(screen.getByRole("button", { name: "Context" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: "Expand navigation" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Collapse context" })).toBeTruthy();
   });
 });
 

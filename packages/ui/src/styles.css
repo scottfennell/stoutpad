@@ -1401,28 +1401,47 @@ body {
   }
 }
 
-/* Shared browser/Electron workspace controls. Preferences affect desktop sidebars
- * only; mobile tabs always retain access to every panel. */
-.workspace-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex: none; }
-.workspace-toolbar__brand { font-family: var(--font-headline); font-weight: 600; letter-spacing: -.02em; }
-.workspace-controls { display: flex; gap: 8px; }
+/* Panel controls affect desktop rails only; mobile tabs retain every panel. */
+.panel-toggle {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  padding: 0;
+  border: 1px solid var(--color-outline-variant);
+  border-radius: var(--radius);
+  background: var(--color-surface-container);
+  color: var(--color-on-surface-variant);
+  cursor: pointer;
+}
+.panel-toggle:hover { background: var(--color-surface-container-high); color: var(--color-primary); }
+.panel-toggle:focus-visible, .btn--layout:focus-visible { outline: 2px solid var(--color-tertiary); outline-offset: 2px; }
+.brand .panel-toggle, .utility__header .panel-toggle { margin-left: auto; }
+.utility__title, .note-header__actions { display: inline-flex; align-items: center; gap: 6px; }
+.note-header__actions { flex: none; }
 .btn--layout { padding: 6px 10px; background: var(--color-surface-container-low); color: var(--color-on-surface-variant); border-color: var(--color-outline-variant); }
-.btn--layout svg { color: var(--color-tertiary-container); }
-.btn--layout[aria-pressed="true"] { color: var(--color-tertiary); border-color: var(--color-tertiary-container); background: var(--color-surface-container); }
-.btn--layout[aria-pressed="true"] svg { color: var(--color-tertiary); }
-.btn--layout:focus-visible { outline: 2px solid var(--color-tertiary); outline-offset: 3px; }
+.btn--layout[aria-pressed="true"] { color: var(--color-tertiary); border-color: var(--color-tertiary-container); }
 .app-shell[data-wide="true"] .editor-article { max-width: none; width: 100%; }
 @media (min-width: 1024px) {
-  .app-shell[data-navigation="false"] { --nav-width: 0px; }
-  .app-shell[data-context="false"] { --utility-width: 0px; }
-  .app-shell[data-navigation="false"] .workspace { grid-template-columns: minmax(0, 1fr) var(--utility-width); }
-  .app-shell[data-context="false"] .workspace { grid-template-columns: var(--nav-width) minmax(0, 1fr); }
-  .app-shell[data-navigation="false"][data-context="false"] .workspace { grid-template-columns: minmax(0, 1fr); }
-  .app-shell[data-navigation="false"] .panel--nav, .app-shell[data-context="false"] .panel--utility { display: none; }
+  .app-shell { padding-left: 0; padding-right: 0; }
+  .app-shell[data-navigation="false"] { --nav-width: calc(var(--space-base) * 12); }
+  .app-shell[data-context="false"] { --utility-width: calc(var(--space-base) * 12); }
+  .app-shell[data-navigation="false"] .nav__header { padding: 7px; border-bottom: 0; }
+  .app-shell[data-navigation="false"] .brand { flex-direction: column; gap: 8px; margin: 0; }
+  .app-shell[data-navigation="false"] .brand .panel-toggle { margin: 0; }
+  .app-shell[data-navigation="false"] .brand__text,
+  .app-shell[data-navigation="false"] .nav__new,
+  .app-shell[data-navigation="false"] .nav__content,
+  .app-shell[data-context="false"] .utility__title,
+  .app-shell[data-context="false"] .utility__content { display: none; }
+  .app-shell[data-context="false"] .utility__header { padding: 7px; border-bottom: 0; }
 }
 @media (max-width: 1023px) {
   .desktop-control { display: none; }
-  .workspace-toolbar { gap: 8px; }
+  .note-header__top { flex-wrap: wrap; }
 }
 
 /* GFM tables share one editor implementation across browser and Electron. */
