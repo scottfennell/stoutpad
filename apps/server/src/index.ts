@@ -12,6 +12,7 @@ import {
   readNoteTree,
   redactRemoteUrl,
   renameNote,
+  reorderNotes,
   SyncScheduler,
   syncRemoteBoundary,
   writeAttachment,
@@ -124,6 +125,13 @@ async function main(): Promise<void> {
       const moved = await moveNote(gitEngine, path, parent);
       rebuildSearch();
       return moved;
+    },
+    reorderNotes: async (parent, order) => {
+      const reordered = await reorderNotes(gitEngine, parent, order);
+      // The reorder rewrote each child's frontmatter; keep the search
+      // index in sync with the new bytes.
+      for (const path of reordered.order) reindexNote(path);
+      return reordered;
     },
     saveAttachment: (name, dataBase64) =>
       writeAttachment(gitEngine, name, Buffer.from(dataBase64, "base64")),

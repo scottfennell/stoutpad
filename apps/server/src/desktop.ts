@@ -27,6 +27,7 @@ import {
   InMemoryVectorStore,
   moveNote,
   readLinkGraph,
+  reorderNotes,
   readNote,
   readNoteTree,
   renameNote,
@@ -143,6 +144,13 @@ export async function startLocalWorkspace(
       const moved = await moveNote(engine, path, parent);
       rebuildSearch();
       return moved;
+    },
+    reorderNotes: async (parent, order) => {
+      const reordered = await reorderNotes(engine, parent, order);
+      // The reorder rewrote each child's frontmatter; keep the search
+      // index in sync with the new bytes.
+      for (const path of reordered.order) reindexNote(path);
+      return reordered;
     },
     saveAttachment: (name, dataBase64) =>
       writeAttachment(engine, name, Buffer.from(dataBase64, "base64")),

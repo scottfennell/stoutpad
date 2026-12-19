@@ -18,6 +18,7 @@ import {
   LINKS_PATH,
   NOTE_CREATE_PATH,
   NOTE_MOVE_PATH,
+  NOTE_ORDER_PATH,
   NOTE_PATH,
   NOTE_RENAME_PATH,
   SEARCH_PATH,
@@ -504,6 +505,121 @@ describe("App note mutations", () => {
     ).toBeTruthy();
     // A rejected create never reshapes the tree, so no reload happens.
     expect(getCount(TREE_PATH)).toBe(1);
+  });
+});
+
+describe("App note ordering", () => {
+  /** The tree row (the drag handle) that wraps a note's title button. */
+  function rowOf(title: string): HTMLElement {
+    const button = screen
+      .getAllByTestId("note-title")
+      .find((el) => el.textContent === title);
+    if (button === undefined) throw new Error(`no tree row for ${title}`);
+    const row = button.closest(".tree__row");
+    if (row === null) throw new Error(`no tree row element for ${title}`);
+    return row as HTMLElement;
+  }
+
+  it("moves a note down among its siblings with the keyboard", async () => {
+    stubRoutes({
+      [HEALTH_PATH]: { body: health },
+      [TREE_PATH]: { body: tree },
+      [NOTE_ORDER_PATH]: { body: { parent: "", order: ["notes", "projects"] } },
+    });
+
+    render(<App Editor={FakeEditor} />);
+    const projects = await screen.findByRole("button", { name: "Projects" });
+
+    // Alt+ArrowDown moves "Projects" one slot down, past "Notes".
+    fireEvent.keyDown(projects, { key: "ArrowDown", altKey: true });
+
+    await waitFor(() =>
+      expect(postBodies(NOTE_ORDER_PATH)).toEqual([
+        { parent: "", order: ["notes", "projects"] },
+      ]),
+    );
+  });
+
+  it("does not move a note that is already first", async () => {
+    stubRoutes({
+      [HEALTH_PATH]: { body: health },
+      [TREE_PATH]: { body: tree },
+      [NOTE_ORDER_PATH]: { body: { parent: "", order: [] } },
+    });
+
+    render(<App Editor={FakeEditor} />);
+    const projects = await screen.findByRole("button", { name: "Projects" });
+
+    // "Projects" is the first root child, so Alt+ArrowUp is a no-op.
+    fireEvent.keyDown(projects, { key: "ArrowUp", altKey: true });
+
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(postBodies(NOTE_ORDER_PATH)).toEqual([]);
+  });
+
+  it("does not reorder without the Alt modifier", async () => {
+    stubRoutes({
+      [HEALTH_PATH]: { body: health },
+      [TREE_PATH]: { body: tree },
+      [NOTE_ORDER_PATH]: { body: { parent: "", order: [] } },
+    });
+
+    render(<App Editor={FakeEditor} />);
+    const projects = await screen.findByRole("button", { name: "Projects" });
+
+    fireEvent.keyDown(projects, { key: "ArrowDown" });
+
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(postBodies(NOTE_ORDER_PATH)).toEqual([]);
+  });
+
+  it("reorders a note by dragging it onto a sibling", async () => {
+    stubRoutes({
+      [HEALTH_PATH]: { body: health },
+      [TREE_PATH]: { body: tree },
+      [NOTE_ORDER_PATH]: { body: { parent: "", order: ["projects", "notes"] } },
+    });
+
+    render(<App Editor={FakeEditor} />);
+    await screen.findByRole("button", { name: "Projects" });
+
+    const dataTransfer = {
+      setData: vi.fn(),
+      effectAllowed: "",
+      dropEffect: "",
+    };
+    const notesRow = rowOf("Notes");
+    const projectsRow = rowOf("Projects");
+
+    fireEvent.dragStart(notesRow, { dataTransfer });
+    fireEvent.dragOver(projectsRow, { dataTransfer });
+    fireEvent.drop(projectsRow, { dataTransfer });
+
+    await waitFor(() =>
+      expect(postBodies(NOTE_ORDER_PATH)).toEqual([
+        { parent: "", order: ["projects", "notes"] },
+      ]),
+    );
+  });
+
+  it("shows the server's error message when a reorder is rejected", async () => {
+    stubRoutes({
+      [HEALTH_PATH]: { body: health },
+      [TREE_PATH]: { body: tree },
+      [NOTE_ORDER_PATH]: {
+        status: 400,
+        body: { error: "order must list every child of the workspace" },
+      },
+    });
+
+    render(<App Editor={FakeEditor} />);
+    const projects = await screen.findByRole("button", { name: "Projects" });
+
+    fireEvent.keyDown(projects, { key: "ArrowDown", altKey: true });
+
+    expect(
+      await screen.findByText(/order must list every child of the workspace/),
+    ).toBeTruthy();
   });
 });
 

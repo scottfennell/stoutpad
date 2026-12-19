@@ -4,6 +4,8 @@ import {
   useMemo,
   useRef,
   useState,
+  type DragEvent,
+  type KeyboardEvent,
   type ReactNode,
   type TouchEvent,
   type UIEvent,
@@ -24,6 +26,7 @@ import {
   LINKS_PATH,
   NOTE_PATH,
   NoteSync,
+  moveSiblingOrder,
   parseInline,
   parseJournalDateKey,
   parseMarkdown,
@@ -47,7 +50,7 @@ import { createHttpWipEngine } from "./sync-client.js";
 import { ConflictToasts, useConflictNotifications } from "./conflict-toast.js";
 import { postAttachment } from "./attachment-client.js";
 import { getSearch } from "./search-client.js";
-import { postNoteCreate, postNoteMove, postNoteRename } from "./mutation-client.js";
+import { postNoteCreate, postNoteMove, postNoteOrder, postNoteRename } from "./mutation-client.js";
 import { JournalCalendar } from "./journal-calendar.js";
 import type { EditorComponent, WikiLinkContext } from "./editor.js";
 import {
@@ -493,6 +496,48 @@ function isAncestor(path: string, selected: string | null): boolean {
   return selected !== null && selected !== path && (path === "" || selected.startsWith(`${path}/`));
 }
 
+/**
+ * The drag-and-drop / keyboard state and callbacks that let a note be
+ * reordered among its siblings. Owned by {@link NavPanel} and shared by
+ * every tree row, so a drag started on one row can drop onto another.
+ */
+interface TreeOrderProps {
+  /** The note currently being dragged, or `null`. */
+  dragging: NoteNode | null;
+  /** The hovered drop position, or `null` when not over a reorderable row. */
+  dropHint: { path: string; position: "before" | "after" } | null;
+  /** Record that a drag of `node` started (the root note never drags). */
+  onDragStart: (node: NoteNode) => void;
+  /** Clear the drag and the drop hint (the drag ended or was cancelled). */
+  onDragEnd: () => void;
+  /**
+   * Update the drop hint for the row under the pointer. Accepts the drop
+   * only on a sibling of the dragged note, so reordering stays within one
+   * parent (cross-parent moves stay the explicit "move" affordance).
+   */
+  onDragOverRow: (node: NoteNode, event: DragEvent<HTMLElement>) => void;
+  /** Commit the reorder at the current hint. */
+  onDropRow: () => void;
+  /** Move the focused note up/down among its siblings (keyboard equivalent). */
+  onKeyboardMove: (node: NoteNode, event: KeyboardEvent<HTMLElement>) => void;
+}
+
+/** Parent identity of a note path (the segment before the last `/`; `""` for a top-level note). */
+function parentOfPath(path: string): string {
+  const slash = path.lastIndexOf("/");
+  return slash === -1 ? "" : path.slice(0, slash);
+}
+
+/** Depth-first lookup of a tree node by identity (finds a group's siblings). */
+function findTreeNode(node: NoteNode, path: string): NoteNode | null {
+  if (node.path === path) return node;
+  for (const child of node.children) {
+    const found = findTreeNode(child, path);
+    if (found !== null) return found;
+  }
+  return null;
+}
+
 function NoteTreeItem({
   node,
   selectedPath,
@@ -500,6 +545,7 @@ function NoteTreeItem({
   onMutate,
   collapsed,
   onToggle,
+  order,
 }: {
   node: NoteNode;
   selectedPath: string | null;
@@ -507,6 +553,7 @@ function NoteTreeItem({
   onMutate: (kind: TreeMutation, node: NoteNode) => void;
   collapsed: Set<string>;
   onToggle: (path: string) => void;
+  order: TreeOrderProps;
 }) {
   const isSelected = selectedPath === node.path;
   const isRoot = node.path === "";
@@ -516,7 +563,35 @@ function NoteTreeItem({
   const isCollapsed = collapsed.has(node.path) && !containsSelection;
   return (
     <li>
-      <span className="tree__row" data-selected={isSelected}>
+      <span
+        className="tree__row"
+        data-selected={isSelected}
+        data-dragging={order.dragging?.path === node.path || undefined}
+        data-drop-before={
+          order.dropHint?.path === node.path && order.dropHint.position === "before"
+            ? true
+            : undefined
+        }
+        data-drop-after={
+          order.dropHint?.path === node.path && order.dropHint.position === "after"
+            ? true
+            : undefined
+        }
+        draggable={!isRoot}
+        onDragStart={(event) => {
+          if (isRoot) return;
+          // Firefox only initiates a drag that carries data.
+          event.dataTransfer.setData("text/plain", node.path);
+          event.dataTransfer.effectAllowed = "move";
+          order.onDragStart(node);
+        }}
+        onDragEnd={order.onDragEnd}
+        onDragOver={(event) => order.onDragOverRow(node, event)}
+        onDrop={(event) => {
+          event.preventDefault();
+          order.onDropRow();
+        }}
+      >
         {hasChildren && (
           <button
             type="button"
@@ -541,7 +616,10 @@ function NoteTreeItem({
           className="tree__button"
           data-testid="note-title"
           aria-current={isSelected ? "true" : undefined}
+          aria-keyshortcuts={!isRoot ? "Alt+ArrowUp Alt+ArrowDown" : undefined}
+          title={!isRoot ? "Drag to reorder — Alt+↑/↓ moves this note" : undefined}
           onClick={() => onSelect(node.path)}
+          onKeyDown={(event) => order.onKeyboardMove(node, event)}
         >
           {node.title}
         </button>
@@ -590,6 +668,7 @@ function NoteTreeItem({
               onMutate={onMutate}
               collapsed={collapsed}
               onToggle={onToggle}
+              order={order}
             />
           ))}
         </ul>
@@ -621,8 +700,9 @@ function BrandHeader({ expanded, onToggle }: { expanded: boolean; onToggle: () =
 /**
  * The left navigation panel: brand, the "New Note" CTA (creates under the root
  * note), the search box, and the note tree with per-node create/rename/move
- * affordances. All mutations post through the mutation client, then reselect the
- * affected note and reload the (reshaped) tree.
+ * affordances plus drag-and-drop / keyboard sibling reordering. All mutations
+ * post through the mutation client, then reselect the affected note and reload
+ * the (reshaped) tree.
  */
 function NavPanel({
   treeResult,
@@ -655,6 +735,12 @@ function NavPanel({
   // in the Electron renderer (and blocks the event loop in the browser) — so a
   // pending mutation opens a small modal that collects the name/target.
   const [pending, setPending] = useState<PendingMutation | null>(null);
+  // The note being dragged and where it would land, for sibling reordering.
+  const [dragging, setDragging] = useState<NoteNode | null>(null);
+  const [dropHint, setDropHint] = useState<{
+    path: string;
+    position: "before" | "after";
+  } | null>(null);
 
   const handleMutate = useCallback((kind: TreeMutation, node: NoteNode) => {
     if (kind === "create") {
@@ -741,6 +827,118 @@ function NavPanel({
     });
   };
 
+  /** The children of the note at `parentPath`, from the loaded tree. */
+  const siblingsOf = useCallback(
+    (parentPath: string): NoteNode[] | null => {
+      if (root === null) return null;
+      const parentNode = findTreeNode(root, parentPath);
+      return parentNode === null ? null : parentNode.children;
+    },
+    [root],
+  );
+
+  /** Persist a new sibling order, then reload the tree (and surface a rejection inline). */
+  const postOrder = useCallback(
+    (parentPath: string, next: string[]): void => {
+      setDragging(null);
+      setDropHint(null);
+      postNoteOrder(parentPath, next, fetchImpl)
+        .then(() => {
+          setError(null);
+          onReload();
+        })
+        .catch((err: unknown) => {
+          setError(err instanceof Error ? err.message : String(err));
+        });
+    },
+    [fetchImpl, onReload],
+  );
+
+  const handleDragStart = useCallback((node: NoteNode): void => {
+    setDragging(node);
+    setDropHint(null);
+  }, []);
+
+  const handleDragEnd = useCallback((): void => {
+    setDragging(null);
+    setDropHint(null);
+  }, []);
+
+  const handleDragOverRow = useCallback(
+    (node: NoteNode, event: DragEvent<HTMLElement>): void => {
+      if (dragging === null || dragging.path === node.path) return;
+      // Reordering is within one sibling group; other rows never accept a drop
+      // (a cross-parent change is the explicit "move" affordance instead).
+      if (parentOfPath(node.path) !== parentOfPath(dragging.path)) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "move";
+      const rect = event.currentTarget.getBoundingClientRect();
+      const position: "before" | "after" =
+        event.clientY < rect.top + rect.height / 2 ? "before" : "after";
+      setDropHint((previous) =>
+        previous !== null &&
+        previous.path === node.path &&
+        previous.position === position
+          ? previous
+          : { path: node.path, position },
+      );
+    },
+    [dragging],
+  );
+
+  const handleDropRow = useCallback((): void => {
+    if (dragging === null || dropHint === null) return;
+    const parentPath = parentOfPath(dragging.path);
+    const siblings = siblingsOf(parentPath);
+    if (siblings === null) return;
+    // Indices are computed against the siblings *without* the dragged note,
+    // so the insertion lands on the side of the target the pointer named.
+    const others = siblings.filter((child) => child.path !== dragging.path);
+    const targetIndex = others.findIndex((child) => child.path === dropHint.path);
+    if (targetIndex === -1) return;
+    const insertAt = dropHint.position === "before" ? targetIndex : targetIndex + 1;
+    const next = [
+      ...others.slice(0, insertAt),
+      dragging,
+      ...others.slice(insertAt),
+    ];
+    postOrder(
+      parentPath,
+      next.map((child) => child.path),
+    );
+  }, [dragging, dropHint, siblingsOf, postOrder]);
+
+  const handleKeyboardMove = useCallback(
+    (node: NoteNode, event: KeyboardEvent<HTMLElement>): void => {
+      if (!event.altKey) return;
+      if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+      const parentPath = parentOfPath(node.path);
+      const siblings = siblingsOf(parentPath);
+      if (siblings === null) return;
+      // The keyboard equivalent of a drag: one slot up or down among the
+      // note's siblings, with the same persisted result.
+      const next = moveSiblingOrder(
+        siblings.map((child) => child.path),
+        node.path,
+        event.key === "ArrowUp" ? "up" : "down",
+      );
+      if (next === null) return;
+      event.preventDefault();
+      postOrder(parentPath, next);
+    },
+    [siblingsOf, postOrder],
+  );
+
+  const orderProps: TreeOrderProps = {
+    dragging,
+    dropHint,
+    onDragStart: handleDragStart,
+    onDragEnd: handleDragEnd,
+    onDragOverRow: handleDragOverRow,
+    onDropRow: handleDropRow,
+    onKeyboardMove: handleKeyboardMove,
+  };
+
   return (
     <>
     <aside
@@ -791,6 +989,7 @@ function NavPanel({
                   onMutate={handleMutate}
                   collapsed={collapsed}
                   onToggle={toggleTree}
+                  order={orderProps}
                 />
               </ul>
             )}

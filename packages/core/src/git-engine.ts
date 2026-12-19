@@ -65,9 +65,10 @@ export interface WritableGitEngine extends GitEngine {
  * pure.
  *
  * Each note file is read so a frontmatter `title:` can override the title
- * derived from its file/folder name (the `title` is parsed purely by
+ * derived from its file/folder name, and so a frontmatter `order:` can pin
+ * the note among its siblings (both are parsed purely by
  * {@link parseFrontmatter}). Files are read concurrently and a missing read
- * simply leaves the derived title in place.
+ * simply leaves the derived title and the alphabetical fallback in place.
  */
 export async function readNoteTree(
   engine: GitEngine,
@@ -77,9 +78,9 @@ export async function readNoteTree(
   const withTitles = await Promise.all(
     files.map(async (file): Promise<NoteFile> => {
       const markdown = await engine.readNoteFile(file.path);
-      const title =
-        markdown === null ? undefined : parseFrontmatter(markdown).frontmatter?.title;
-      return { ...file, title };
+      const frontmatter =
+        markdown === null ? undefined : parseFrontmatter(markdown).frontmatter;
+      return { ...file, title: frontmatter?.title, order: frontmatter?.order };
     }),
   );
   return { root: buildNoteTree(withTitles, options) };

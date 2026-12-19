@@ -64,16 +64,32 @@ export interface MutationCreate {
 }
 
 /**
+ * An existing backing file to rewrite in place (same path, new content).
+ *
+ * Used by operations that change a file's bytes without moving it — e.g.
+ * stamping a new sibling `order:` onto a note during a reorder. The rewrite
+ * lands in the same single atomic commit as the rest of the mutation.
+ */
+export interface MutationUpdate {
+  /** Repo-relative POSIX path of the file to rewrite. */
+  path: string;
+  /** UTF-8 content to write (already canonical Markdown). */
+  content: string;
+}
+
+/**
  * The backing-file operations a single note mutation performs, applied by the
  * engine as **one atomic commit**. Order matters: `moves` run first (destination
  * promotion, then the note itself, then source collapse), then `creates`, then
- * `removes`.
+ * `updates` (in-place rewrites), then `removes`.
  */
 export interface NoteMutation {
   /** Renames to perform (file or directory). */
   moves: MutationMove[];
   /** New files to create. */
   creates: MutationCreate[];
+  /** Existing files to rewrite in place. */
+  updates: MutationUpdate[];
   /** Files to delete. */
   removes: string[];
   /** Commit message for the single atomic commit. */
@@ -221,7 +237,7 @@ function backingFile(set: Set<string>, path: string): string {
 
 /** A no-op plan (no moves/creates): the engine commits nothing. */
 function noopPlan(notePath: string, file: string): NoteMutationPlan {
-  return { moves: [], creates: [], removes: [], message: "", notePath, file };
+  return { moves: [], creates: [], updates: [], removes: [], message: "", notePath, file };
 }
 
 /** The promotion move that turns a leaf parent into a directory, if needed. */
@@ -261,6 +277,7 @@ export function planCreateNote(
   return {
     moves: promoteIfLeaf(set, parent),
     creates: [{ path: file, content }],
+    updates: [],
     removes: [],
     notePath,
     file,
@@ -302,6 +319,7 @@ export function planRenameNote(
     return {
       moves: [{ from: `${path}.md`, to: `${newPath}.md`, kind: "file" }],
       creates: [],
+      updates: [],
       removes: [],
       notePath: newPath,
       file: `${newPath}.md`,
@@ -311,6 +329,7 @@ export function planRenameNote(
   return {
     moves: [{ from: path, to: newPath, kind: "dir" }],
     creates: [],
+    updates: [],
     removes: [],
     notePath: newPath,
     file: `${newPath}/${INDEX_FILE}`,
@@ -373,6 +392,7 @@ export function planMoveNote(
   return {
     moves,
     creates: [],
+    updates: [],
     removes: [],
     notePath: newPath,
     file,

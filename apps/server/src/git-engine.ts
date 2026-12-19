@@ -211,6 +211,14 @@ export class NodeGitEngine implements WipGitEngine, MutatingGitEngine, Attachmen
         await writeFile(full, create.content, "utf8");
         await this.git(["add", "--", create.path]);
       }
+      // In-place rewrites (e.g. stamping a new sibling `order:` onto a
+      // note) land in the same single commit as the rest of the mutation.
+      for (const update of mutation.updates) {
+        const full = this.safePath(update.path);
+        await mkdir(dirname(full), { recursive: true });
+        await writeFile(full, update.content, "utf8");
+        await this.git(["add", "--", update.path]);
+      }
       for (const remove of mutation.removes) {
         this.safePath(remove);
         await this.git(["rm", "--", remove]);

@@ -53,6 +53,17 @@ left navigation panel. Produced by the pure `core/note-tree` mapper from the set
 of Markdown files in the working clone. A note's **identity** is its `path` in
 the tree (its repo path minus the `.md` extension and any trailing `_index`).
 
+### Note ordering
+
+A note's position among its **siblings** in the **note tree**. It is optional
+and user-defined: a note without an `order` keeps the alphabetical placement
+it has today, and the tree sorts children by `order` first, then title, then
+path. The order is stored in the note's **frontmatter** (`order: 10`) — repo
+state, so it syncs across devices with everything else — and one reorder
+rewrites the whole sibling group in a **single commit** (ADR 0015). The
+browser answers a reorder with a graceful `501` while the offline engine
+grows the seam (ADR 0011).
+
 ### Leaf note
 
 A note with no children, backed by a regular `name.md` file. Its **title**
@@ -160,7 +171,8 @@ The optional `---`-fenced YAML block at the top of a note's **canonical
 Markdown**, carrying structured metadata: a `title` (which overrides the note's
 file-name-derived **title**, display-only — it never changes the note's `path`
 identity or its wikilink title), a `tags` list (rendered as **chips** at the top
-of the note), `created` / `updated` dates (kept verbatim), and any other scalar
+of the note), `created` / `updated` dates (kept verbatim), an optional integer
+`order` (the note's **note ordering** among its siblings), and any other scalar
 fields (preserved so they round-trip). Parsed by `core/markdown` as a
 deliberately tiny YAML subset (no nested maps/anchors, so `@stout/core` stays
 dependency-free) into an optional `frontmatter` on the parsed document; a note

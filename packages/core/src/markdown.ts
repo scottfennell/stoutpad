@@ -77,8 +77,8 @@ export type MarkdownBlock =
  * metadata. This module parses only a deliberately tiny subset (no nested maps,
  * no anchors) so it stays pure and dependency-free: `title`, a `tags` list
  * (flow `[a, b]` or block `- a` form), `created`/`updated` dates (kept verbatim
- * as strings), and any other `key: value` scalars preserved in {@link extra} so
- * unknown fields round-trip untouched.
+ * as strings), an integer `order` sibling sort key, and any other `key: value`
+ * scalars preserved in {@link extra} so unknown fields round-trip untouched.
  */
 export interface Frontmatter {
   /** `title:` — overrides the note's derived display title when present. */
@@ -89,6 +89,15 @@ export interface Frontmatter {
   created?: string;
   /** `updated:` date, kept verbatim as written. */
   updated?: string;
+  /**
+   * `order:` — the note's position among its siblings in the note tree.
+   *
+   * An explicit integer sort key: siblings that carry an `order` sort by it
+   * (ascending) and come before siblings without one, which keep the
+   * alphabetical fallback. Absent means "no explicit position" — the default —
+   * so a note that never took part in a reorder keeps today's behavior.
+   */
+  order?: number;
   /** Any other recognized `key: value` scalars, preserved so they round-trip. */
   extra?: Record<string, string>;
 }
@@ -409,6 +418,15 @@ function parseFrontmatterBody(lines: string[]): Frontmatter {
       frontmatter.created = unquote(value);
     } else if (key === "updated") {
       frontmatter.updated = unquote(value);
+    } else if (key === "order") {
+      const raw = unquote(value);
+      const parsed = Number.parseInt(raw, 10);
+      if (raw !== "" && Number.isFinite(parsed)) {
+        frontmatter.order = parsed;
+      } else {
+        // Not an integer — keep it verbatim so it still round-trips.
+        extra[key] = raw;
+      }
     } else {
       extra[key] = unquote(value);
     }
@@ -465,6 +483,7 @@ function isFrontmatterEmpty(frontmatter: Frontmatter): boolean {
     frontmatter.title === undefined &&
     frontmatter.created === undefined &&
     frontmatter.updated === undefined &&
+    frontmatter.order === undefined &&
     frontmatter.tags.length === 0 &&
     frontmatter.extra === undefined
   );
@@ -672,6 +691,9 @@ function serializeFrontmatter(frontmatter: Frontmatter): string {
   }
   if (frontmatter.updated !== undefined) {
     lines.push(`updated: ${quoteScalar(frontmatter.updated)}`);
+  }
+  if (frontmatter.order !== undefined) {
+    lines.push(`order: ${frontmatter.order}`);
   }
   if (frontmatter.extra) {
     for (const key of Object.keys(frontmatter.extra).sort()) {

@@ -28,6 +28,7 @@
 export * from "./note-tree.js";
 export * from "./note-content.js";
 export * from "./note-mutation.js";
+export * from "./note-order.js";
 export * from "./git-engine.js";
 export * from "./markdown.js";
 export * from "./sync.js";

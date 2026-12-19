@@ -9,6 +9,7 @@ import {
   LINKS_PATH,
   NOTE_CREATE_PATH,
   NOTE_MOVE_PATH,
+  NOTE_ORDER_PATH,
   NOTE_PATH,
   NOTE_RENAME_PATH,
   NoteMutationError,
@@ -714,6 +715,102 @@ describe("note move round-trip", () => {
     const res = await request(app)
       .post(NOTE_MOVE_PATH)
       .send({ path: "a/only", parent: "b" });
+
+    expect(res.status).toBe(404);
+  });
+});
+
+describe("note order round-trip", () => {
+  it("persists a new sibling order and returns the applied order", async () => {
+    const calls: Array<{ parent: string; order: string[] }> = [];
+    const app = createApp({
+      getHealth: async () => okHealth,
+      reorderNotes: async (parent, order) => {
+        calls.push({ parent, order });
+        return { parent, order };
+      },
+    });
+
+    const res = await request(app)
+      .post(NOTE_ORDER_PATH)
+      .send({ parent: "", order: ["beta", "alpha"] });
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ parent: "", order: ["beta", "alpha"] });
+    expect(calls).toEqual([{ parent: "", order: ["beta", "alpha"] }]);
+  });
+
+  it("treats a missing parent as the root note", async () => {
+    let seenParent: string | undefined;
+    const app = createApp({
+      getHealth: async () => okHealth,
+      reorderNotes: async (_parent, order) => {
+        seenParent = _parent;
+        return { parent: _parent, order };
+      },
+    });
+
+    const res = await request(app)
+      .post(NOTE_ORDER_PATH)
+      .send({ order: ["beta", "alpha"] });
+
+    expect(res.status).toBe(200);
+    expect(seenParent).toBe("");
+  });
+
+  it("returns 400 when the order is missing", async () => {
+    const app = createApp({
+      getHealth: async () => okHealth,
+      reorderNotes: async () => {
+        throw new Error("must not be called");
+      },
+    });
+
+    const res = await request(app).post(NOTE_ORDER_PATH).send({ parent: "" });
+
+    expect(res.status).toBe(400);
+    expect(res.body.error).toContain("order");
+  });
+
+  it("returns 400 when the order is empty or holds a non-string", async () => {
+    const app = createApp({
+      getHealth: async () => okHealth,
+      reorderNotes: async () => {
+        throw new Error("must not be called");
+      },
+    });
+
+    const empty = await request(app).post(NOTE_ORDER_PATH).send({ order: [] });
+    const bad = await request(app)
+      .post(NOTE_ORDER_PATH)
+      .send({ order: ["a", 2] });
+
+    expect(empty.status).toBe(400);
+    expect(bad.status).toBe(400);
+  });
+
+  it("maps a NoteMutationError (rejected reorder) to a 400", async () => {
+    const app = createApp({
+      getHealth: async () => okHealth,
+      reorderNotes: async () => {
+        throw new NoteMutationError("order must list every child");
+      },
+    });
+
+    const res = await request(app)
+      .post(NOTE_ORDER_PATH)
+      .send({ parent: "", order: ["alpha"] });
+
+    expect(res.status).toBe(400);
+    expect(res.body.error).toContain("every child");
+  });
+
+  it("does not mount the order endpoint when no reorderer is injected", async () => {
+    const app = createApp({ getHealth: async () => okHealth });
+
+    const res = await request(app)
+      .post(NOTE_ORDER_PATH)
+      .send({ parent: "", order: ["alpha"] });
 
     expect(res.status).toBe(404);
   });
