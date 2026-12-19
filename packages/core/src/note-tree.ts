@@ -38,6 +38,13 @@ export interface NoteFile {
    * "derive the title from the name" (the default).
    */
   title?: string;
+  /**
+   * Sibling sort position from the file's frontmatter `order:`, when it has
+   * one. A note with an explicit order sorts ahead of its unordered siblings,
+   * by that value (ascending); a note without one keeps the alphabetical
+   * fallback, so a workspace that never reordered anything looks unchanged.
+   */
+  order?: number;
 }
 
 /** A node in the unified note tree. */
@@ -50,13 +57,18 @@ export interface NoteNode {
   /** Display title derived from the folder name (parent) or file name (leaf). */
   title: string;
   /**
+   * Sibling sort position from the note's frontmatter `order:`, when it has
+   * one. Absent means "no explicit position" (the default).
+   */
+  order?: number;
+  /**
    * Repo-relative path of the Markdown file backing this note, or `null` for an
    * implied parent (a directory with children but no `_index.md` yet).
    */
   file: string | null;
   /** Whether this note may hold children. */
   kind: NoteKind;
-  /** Child notes, sorted by title then path. */
+  /** Child notes, sorted by explicit `order` first, then title then path. */
   children: NoteNode[];
 }
 
@@ -76,7 +88,8 @@ export interface BuildNoteTreeOptions {
  * Map a flat set of repository files into the unified note tree.
  *
  * Pure and deterministic: the result does not depend on input order, non-`.md`
- * files are ignored, and children are sorted by title then path. Always returns
+ * files are ignored, and children are sorted by their explicit `order`
+ * frontmatter value (when set) and then by title then path. Always returns
  * a single root node (the workspace), even for an empty input.
  */
 export function buildNoteTree(
@@ -116,12 +129,12 @@ export function buildNoteTree(
 
   const seen = new Set<string>();
   const mdFiles = files
-    .map((f) => ({ path: normalizePath(f.path), title: f.title }))
+    .map((f) => ({ path: normalizePath(f.path), title: f.title, order: f.order }))
     .filter((f) => f.path.length > 0 && f.path.toLowerCase().endsWith(".md"))
     // Sort so `_index.md` is processed before siblings and the result is stable.
     .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 
-  for (const { path, title } of mdFiles) {
+  for (const { path, title, order } of mdFiles) {
     if (seen.has(path)) continue;
     seen.add(path);
 
@@ -135,6 +148,8 @@ export function buildNoteTree(
       node.file = path;
       // A frontmatter `title:` overrides the folder-derived (or root) title.
       if (title) node.title = title;
+      // A frontmatter `order:` pins the note among its siblings.
+      if (order !== undefined) node.order = order;
       continue;
     }
 
@@ -144,6 +159,7 @@ export function buildNoteTree(
       path: dirPath ? `${dirPath}/${stem}` : stem,
       // A frontmatter `title:` overrides the file-name-derived title.
       title: title ?? deriveTitle(fileName),
+      order,
       file: path,
       kind: "leaf",
       children: [],
@@ -175,8 +191,23 @@ function normalizePath(path: string): string {
 }
 
 function sortTree(node: NoteNode): void {
-  node.children.sort(
-    (a, b) => a.title.localeCompare(b.title) || a.path.localeCompare(b.path),
-  );
+  node.children.sort(compareSiblings);
   for (const child of node.children) sortTree(child);
+}
+
+/**
+ * Compare two siblings for tree order.
+ *
+ * A sibling with an explicit `order` sorts before one without, by that value
+ * (ascending); siblings that share an `order`, and siblings without one, fall
+ * back to title then path so the ordering is always deterministic. A workspace
+ * where no note carries an `order` therefore sorts exactly as it did before.
+ */
+function compareSiblings(a: NoteNode, b: NoteNode): number {
+  if (a.order !== undefined && b.order !== undefined && a.order !== b.order) {
+    return a.order - b.order;
+  }
+  if (a.order !== undefined && b.order === undefined) return -1;
+  if (a.order === undefined && b.order !== undefined) return 1;
+  return a.title.localeCompare(b.title) || a.path.localeCompare(b.path);
 }

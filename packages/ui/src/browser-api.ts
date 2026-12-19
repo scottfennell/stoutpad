@@ -15,8 +15,8 @@
  * truth: the offline adapter reuses the exact same path constants, request
  * bodies, and response shapes the server route handlers do, just dispatched in
  * the browser. Reads (tree, note, links, search, health) and the autosave/squash
- * sync loop are fully supported offline; note **mutations** (create/rename/move)
- * and **attachments** are answered with a graceful `501` until the browser
+ * sync loop are fully supported offline; note **mutations** (create/rename/move/
+ * reorder) and **attachments** are answered with a graceful `501` until the browser
  * engine grows those seams (the UI surfaces the message inline). See ADR 0011.
  */
 
@@ -27,6 +27,7 @@ import {
   MAX_SEARCH_LIMIT,
   NOTE_CREATE_PATH,
   NOTE_MOVE_PATH,
+  NOTE_ORDER_PATH,
   NOTE_PATH,
   NOTE_RENAME_PATH,
   SEARCH_PATH,
@@ -168,9 +169,14 @@ export function createBrowserApiFetch(engine: WritableGitEngine): typeof fetch {
           }
           return json(await writeNote(engine, body.path ?? "", body.markdown));
         }
-        if (path === NOTE_CREATE_PATH || path === NOTE_RENAME_PATH || path === NOTE_MOVE_PATH) {
+        if (
+          path === NOTE_CREATE_PATH ||
+          path === NOTE_RENAME_PATH ||
+          path === NOTE_MOVE_PATH ||
+          path === NOTE_ORDER_PATH
+        ) {
           return json(
-            { error: "Note create/rename/move is not available offline yet." },
+            { error: "Note create/rename/move/reorder is not available offline yet." },
             501,
           );
         }

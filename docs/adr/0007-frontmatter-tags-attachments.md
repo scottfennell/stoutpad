@@ -127,6 +127,19 @@ a frontmatter title cannot silently break inbound links or move a note.
   unaffected — adding or changing a `title:` never breaks links or changes a
   note's `path`.
 
+## Amendment — 2026-12-19, issue #33
+
+The frontmatter subset recognizes one more key: an optional integer `order`
+(the note's position among its siblings in the note tree — ADR 0015). It is
+serialized between `updated` and the sorted `extra` keys, so the canonical key
+order becomes `title`, `created`, `updated`, `order`, sorted `extra`,
+`tags`. A non-integer `order` value is kept verbatim in `extra`, so it still
+round-trips.
+
+The other invariants of this ADR are unchanged: `order` is a sort key only —
+it never changes a note's identity, its title, or its wikilink title — and a
+note without an `order` is byte-identical to before.
+
 ## Amendment — 2026-12-09, issue #16
 
 The center header metadata region is now editable in place (title, tags,

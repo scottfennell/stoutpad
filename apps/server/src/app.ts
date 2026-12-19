@@ -7,6 +7,7 @@ import {
   LINKS_PATH,
   NOTE_CREATE_PATH,
   NOTE_MOVE_PATH,
+  NOTE_ORDER_PATH,
   NOTE_PATH,
   NOTE_RENAME_PATH,
   NoteMutationError,
@@ -21,6 +22,8 @@ import {
   type NoteCreateRequest,
   type NoteMoveRequest,
   type NoteMutationResponse,
+  type NoteOrderRequest,
+  type NoteOrderResponse,
   type NoteRenameRequest,
   type NoteSaveRequest,
   type NoteSyncRequest,
@@ -85,6 +88,12 @@ export interface AppDeps {
    */
   moveNote?: (path: string, parent: string) => Promise<NoteMutationResponse>;
   /**
+   * Reorder a parent's children, persisting their new sibling order in one
+   * commit. Injected so HTTP behavior is tested without a real repo. Omit
+   * to skip mounting the order endpoint.
+   */
+  reorderNotes?: (parent: string, order: string[]) => Promise<NoteOrderResponse>;
+  /**
    * Persist one uploaded attachment (`name` + base64 bytes) under `assets/`,
    * returning the repo-relative path it was stored at. Injected so HTTP behavior
    * is tested without a real repo. Omit to skip mounting the attachment endpoint.
@@ -115,9 +124,9 @@ function isSyncAction(value: unknown): value is SyncAction {
  * (invalid name, duplicate target, illegal move) to a 400 client error and any
  * other failure to a 500 — mirroring the read/write routes' error handling.
  */
-async function respondMutation(
+async function respondMutation<T extends object>(
   res: Response,
-  run: () => Promise<NoteMutationResponse>,
+  run: () => Promise<T>,
 ): Promise<void> {
   try {
     res.json(await run());
@@ -320,6 +329,32 @@ export function createApp(deps: AppDeps): Express {
         return;
       }
       await respondMutation(res, () => moveNote(body.path as string, parent));
+    });
+  }
+
+  if (deps.reorderNotes) {
+    const reorderNotes = deps.reorderNotes;
+    // `POST /api/tree/order` persists a new sibling order for a parent's
+    // children as one atomic commit. The `order` body is the parent's
+    // complete list of children in the desired order.
+    app.post(NOTE_ORDER_PATH, express.json({ limit: "1mb" }), async (req, res) => {
+      const body = (req.body ?? {}) as Partial<NoteOrderRequest>;
+      // The root note has the empty-string identity, so a missing `parent`
+      // reorders its children.
+      const parent = typeof body.parent === "string" ? body.parent : "";
+      if (
+        !Array.isArray(body.order) ||
+        body.order.length === 0 ||
+        body.order.some((path) => typeof path !== "string" || path === "")
+      ) {
+        res
+          .status(400)
+          .json({ error: "order (non-empty array of note paths) is required" });
+        return;
+      }
+      await respondMutation(res, () =>
+        reorderNotes(parent, body.order as string[]),
+      );
     });
   }
 

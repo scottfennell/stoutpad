@@ -1,7 +1,7 @@
 /**
- * Browser side of the note-mutation seam (create / rename / move).
+ * Browser side of the note-mutation seam (create / rename / move / reorder).
  *
- * Thin HTTP adapters over the three mutation endpoints, mirroring how
+ * Thin HTTP adapters over the mutation endpoints, mirroring how
  * {@link postNoteSync} wraps the sync endpoint. Each posts its request and
  * returns the affected note's new identity so the caller can reselect it after
  * the tree reloads. The structural transitions (leaf↔parent promotion/collapse,
@@ -18,19 +18,22 @@
 import {
   NOTE_CREATE_PATH,
   NOTE_MOVE_PATH,
+  NOTE_ORDER_PATH,
   NOTE_RENAME_PATH,
   type NoteCreateRequest,
   type NoteMoveRequest,
   type NoteMutationResponse,
+  type NoteOrderRequest,
+  type NoteOrderResponse,
   type NoteRenameRequest,
 } from "@stout/core";
 
 /** POST a mutation request and return its response, throwing the server error message on failure. */
-async function postMutation(
+async function postMutation<T>(
   path: string,
-  body: NoteCreateRequest | NoteRenameRequest | NoteMoveRequest,
+  body: NoteCreateRequest | NoteRenameRequest | NoteMoveRequest | NoteOrderRequest,
   fetchImpl: typeof fetch,
-): Promise<NoteMutationResponse> {
+): Promise<T> {
   const res = await fetchImpl(path, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -40,7 +43,7 @@ async function postMutation(
     const message = await errorMessage(res);
     throw new Error(message);
   }
-  return (await res.json()) as NoteMutationResponse;
+  return (await res.json()) as T;
 }
 
 /** Best-effort extraction of the server's `{ error }` message (falls back to the status). */
@@ -67,7 +70,7 @@ export function postNoteCreate(
 ): Promise<NoteMutationResponse> {
   const body: NoteCreateRequest =
     content === undefined ? { parent, name } : { parent, name, content };
-  return postMutation(NOTE_CREATE_PATH, body, fetchImpl);
+  return postMutation<NoteMutationResponse>(NOTE_CREATE_PATH, body, fetchImpl);
 }
 
 /** Rename the note at `path` in place (whole subtree for a parent). */
@@ -76,7 +79,7 @@ export function postNoteRename(
   name: string,
   fetchImpl: typeof fetch = fetch,
 ): Promise<NoteMutationResponse> {
-  return postMutation(NOTE_RENAME_PATH, { path, name }, fetchImpl);
+  return postMutation<NoteMutationResponse>(NOTE_RENAME_PATH, { path, name }, fetchImpl);
 }
 
 /** Move the note at `path` under `parent` (root is `""`). */
@@ -85,5 +88,23 @@ export function postNoteMove(
   parent: string,
   fetchImpl: typeof fetch = fetch,
 ): Promise<NoteMutationResponse> {
-  return postMutation(NOTE_MOVE_PATH, { path, parent }, fetchImpl);
+  return postMutation<NoteMutationResponse>(NOTE_MOVE_PATH, { path, parent }, fetchImpl);
+}
+
+/**
+ * Reorder a parent's children, persisting the new sibling order in one
+ * commit. The `order` is the parent's **complete** list of children in the
+ * desired order, as currently shown by the tree; the server rejects a
+ * partial list.
+ */
+export function postNoteOrder(
+  parent: string,
+  order: string[],
+  fetchImpl: typeof fetch = fetch,
+): Promise<NoteOrderResponse> {
+  return postMutation<NoteOrderResponse>(
+    NOTE_ORDER_PATH,
+    { parent, order } satisfies NoteOrderRequest,
+    fetchImpl,
+  );
 }

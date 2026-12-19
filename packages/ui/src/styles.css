@@ -382,6 +382,16 @@ body {
   background: var(--color-secondary-container);
   border-left-color: var(--color-primary);
 }
+/* Drag-and-drop reordering: the dragged row dims, the drop edge glows. */
+.tree__row[data-dragging] {
+  opacity: 0.55;
+}
+.tree__row[data-drop-before] {
+  box-shadow: inset 0 2px 0 0 var(--color-primary);
+}
+.tree__row[data-drop-after] {
+  box-shadow: inset 0 -2px 0 0 var(--color-primary);
+}
 
 .tree__disclosure {
   appearance: none;
