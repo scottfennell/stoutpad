@@ -43,6 +43,8 @@ import {
   WikiLinkDecoration,
   refreshWikiLinkDecorations,
 } from "./wikilink-decoration.js";
+import { TextSelection } from "@tiptap/pm/state";
+import { FormatToolbar, formatCommands, type FormatCommandId } from "./format-toolbar.js";
 import { tableExtensions } from "./table-extensions.js";
 
 const lowlight = createLowlight(common);
@@ -178,6 +180,7 @@ export function TipTapEditor({
   onChange,
   editable = true,
   wikiLinks,
+  onEditorReady,
 }: EditorProps): ReactElement {
   useEffect(ensureWikiLinkStyles, []);
 
@@ -188,6 +191,7 @@ export function TipTapEditor({
   titlesRef.current = wikiLinks?.titles ?? [];
 
   const [tableNotice, setTableNotice] = useState("");
+  const formatControlsRef = useRef<HTMLDivElement>(null);
   const tableControlsRef = useRef<HTMLDivElement>(null);
   const [suggest, setSuggest] = useState<SuggestState | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
@@ -210,7 +214,7 @@ export function TipTapEditor({
   // ProseMirror-level key handling for the open popup (idiomatic + non-fighting).
   const handleKeyDown = useCallback((_view: unknown, event: KeyboardEvent): boolean => {
     if (event.altKey && event.key === "F10") {
-      const button = tableControlsRef.current?.querySelector("button");
+      const button = formatControlsRef.current?.querySelector("button") ?? tableControlsRef.current?.querySelector("button");
       if (button) {
         button.focus();
         return true;
@@ -265,6 +269,49 @@ export function TipTapEditor({
     editor,
     selector: ({ editor }) => editor?.isActive("table") ?? false,
   });
+
+  const formatState = useEditorState({
+    editor,
+    selector: ({ editor }) => {
+      if (!editor) return null;
+      const selection = editor.state.selection;
+      const heading = editor.isActive("heading") ? editor.getAttributes("heading").level as 1 | 2 | 3 | 4 | 5 | 6 : null;
+      return { from: selection.from, to: selection.to, textSelection: selection instanceof TextSelection,
+        bold: editor.isActive("bold"), italic: editor.isActive("italic"), heading };
+    },
+  });
+
+  useEffect(() => {
+    if (!editor || !onEditorReady) return;
+    onEditorReady(editor);
+    return () => onEditorReady(null);
+  }, [editor, onEditorReady]);
+
+  // Inside a table the table's own contextual controls apply (ADR 0014): a cell
+  // holds one paragraph, so the block-type commands do not belong there.
+  const showFormat = !!(editable && editor && !inTable && formatState?.textSelection && formatState.from !== formatState.to);
+  let formatPosition = { left: 0, top: 0 };
+  if (showFormat && editor && formatState) {
+    try {
+      const coords = editor.view.coordsAtPos(formatState.from);
+      formatPosition = { left: Math.max(0, Math.min(coords.left, window.innerWidth - 460)), top: coords.top };
+    } catch {
+      // Detached view or a layout-free environment.
+    }
+  }
+  const runFormat = (id: FormatCommandId): void => {
+    if (!editor) return;
+    const saved = editor.state.selection;
+    switch (id) {
+      case "bold": editor.chain().focus().toggleBold().run(); break;
+      case "italic": editor.chain().focus().toggleItalic().run(); break;
+      case "heading1": editor.chain().focus().toggleHeading({ level: 1 }).run(); break;
+      case "heading2": editor.chain().focus().toggleHeading({ level: 2 }).run(); break;
+      case "heading3": editor.chain().focus().toggleHeading({ level: 3 }).run(); break;
+      case "paragraph": editor.chain().focus().setParagraph().run(); break;
+    }
+    if (!editor.state.selection.eq(saved)) editor.commands.setTextSelection({ from: saved.from, to: saved.to });
+  };
 
   // Insert the chosen title as a `[[link]]`, replacing the in-progress `[[query`.
   useEffect(() => {
@@ -340,12 +387,13 @@ export function TipTapEditor({
               <button type="button" className="btn" onClick={() => editor.chain().focus().deleteRow().run()}>Delete row</button>
               <button type="button" className="btn" onClick={() => editor.chain().focus().deleteColumn().run()}>Delete column</button>
               <button type="button" className="btn" onClick={() => editor.chain().focus().toggleHeaderRow().run()}>Toggle header row</button>
-              <span className="table-controls__hint">Alt+F10: table controls</span>
+              <span className="table-controls__hint">Alt+F10: formatting when text is selected; otherwise table controls</span>
             </div>
           )}
         </>
       )}
       {tableNotice && <p role="status" className="table-notice">{tableNotice}</p>}
+      {showFormat && formatState && <div ref={formatControlsRef}><FormatToolbar commands={formatCommands(formatState)} onCommand={runFormat} position={formatPosition} /></div>}
       <EditorContent editor={editor} />
       {suggest !== null && (
         <WikiLinkSuggestions

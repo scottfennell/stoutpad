@@ -353,3 +353,66 @@ it("retains alignment when new rows outlive the original table rows", async () =
   expect(dom.querySelectorAll("tr")).toHaveLength(1);
   expect(onChange.mock.calls.at(-1)![0]).toContain("| :---: | ---: |");
 });
+
+describe("TipTapEditor formatting toolbar", () => {
+  it("formats a selected block while preserving the surrounding canonical bytes and selection", async () => {
+    let editor: Editor | null = null;
+    const onChange = vi.fn();
+    const ready = (value: Editor | null) => { editor = value; };
+    const view = render(<TipTapEditor markdown={"# Title\n\nShip the **walking** skeleton.\n"} onChange={onChange} onEditorReady={ready} />);
+    await waitFor(() => expect(editor).not.toBeNull());
+    const instance = editor as unknown as Editor;
+    const text = screen.getByText("walking").firstChild!;
+    const from = instance.view.posAtDOM(text, 0);
+    act(() => { instance.commands.setTextSelection({ from, to: from + 7 }); });
+    expect(screen.getByTestId("format-toolbar")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Bold" }).getAttribute("aria-pressed")).toBe("true");
+    fireEvent.keyDown(instance.view.dom, { key: "F10", altKey: true });
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Bold" }));
+    fireEvent.click(screen.getByRole("button", { name: "Heading 2" }));
+    expect(onChange.mock.calls.at(-1)?.[0]).toBe("# Title\n\n## Ship the **walking** skeleton.\n");
+    expect(instance.state.selection.from).toBe(from);
+    expect(instance.state.selection.to).toBe(from + 7);
+    view.unmount();
+    expect(editor).toBeNull();
+  });
+  it("hides the toolbar in read-only mode even with a selection", async () => {
+    let editor: Editor | null = null;
+    render(<TipTapEditor markdown="Some text\n" editable={false} onEditorReady={(value) => { editor = value; }} />);
+    await waitFor(() => expect(editor).not.toBeNull());
+    act(() => { (editor as unknown as Editor).commands.setTextSelection({ from: 1, to: 5 }); });
+    expect(screen.queryByTestId("format-toolbar")).toBeNull();
+  });
+  it("hides the toolbar inside a table, where the table controls apply", async () => {
+    let editor: Editor | null = null;
+    const onChange = vi.fn();
+    render(
+      <TipTapEditor
+        markdown={"| Name | Count |\n| :--- | ---: |\n| a | b |\n"}
+        onChange={onChange}
+        onEditorReady={(value) => { editor = value; }}
+      />,
+    );
+    await waitFor(() => expect(editor).not.toBeNull());
+    const instance = editor as unknown as Editor;
+    const dom = await waitFor(() => {
+      const found = document.querySelector<HTMLElement>(".tiptap");
+      expect(found?.querySelector("td")).toBeTruthy();
+      return found!;
+    });
+    const cell = dom.querySelector("td p")!;
+    const from = instance.view.posAtDOM(cell, 0);
+    act(() => { instance.commands.setTextSelection({ from, to: from + 1 }); });
+    expect(screen.queryByTestId("format-toolbar")).toBeNull();
+    // Alt+F10 still reaches the table controls.
+    fireEvent.keyDown(instance.view.dom, { key: "F10", altKey: true });
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Add row" }));
+  });
+  it("hides the toolbar for a collapsed caret", async () => {
+    let editor: Editor | null = null;
+    render(<TipTapEditor markdown="Some text\n" onEditorReady={(value) => { editor = value; }} />);
+    await waitFor(() => expect(editor).not.toBeNull());
+    act(() => { (editor as unknown as Editor).commands.setTextSelection(3); });
+    expect(screen.queryByTestId("format-toolbar")).toBeNull();
+  });
+});

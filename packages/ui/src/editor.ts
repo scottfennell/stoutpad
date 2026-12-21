@@ -17,7 +17,7 @@
  * `codeBlock` nodes carrying their language tag.
  */
 
-import type { JSONContent } from "@tiptap/core";
+import type { Editor, JSONContent } from "@tiptap/core";
 import {
   ASSETS_DIR,
   parseInline,
@@ -49,6 +49,8 @@ export interface WikiLinkContext {
 
 /** "Markdown in, change events out" — the contract every Editor honors. */
 export interface EditorProps {
+  /** Optional access to the editor lifecycle for integrations and tests. */
+  onEditorReady?: (editor: Editor | null) => void;
   /** Canonical Markdown content of the note to render. */
   markdown: string;
   /** Called with the updated Markdown whenever the user edits. */
