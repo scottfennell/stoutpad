@@ -257,6 +257,12 @@ renders live formatting and checkboxes. The seam keeps the rich editor (TipTap /
 ProseMirror, DOM-bound) out of `@stout/core`, mirroring how the git engine keeps
 Node out of core.
 
+### Formatting toolbar
+
+The contextual **editor seam** affordance shown for selected text: bold, italic,
+paragraph and H1–H3 use the existing **canonical Markdown** grammar. Active
+formats are indicated, and Alt+F10 reaches the toolbar (ADR 0016).
+
 ### Wikilink
 
 An inter-note reference written `[[Note Name]]` (or `[[Note Name|alias]]`) in a

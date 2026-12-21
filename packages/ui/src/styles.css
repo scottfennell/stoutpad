@@ -1519,3 +1519,35 @@ body {
   outline: 2px solid var(--color-tertiary);
   outline-offset: 2px;
 }
+
+.format-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-base);
+  max-width: calc(100vw - 8px);
+  padding: calc(var(--space-base) * 2);
+  border: 1px solid var(--color-outline-variant);
+  border-radius: var(--radius);
+  background: var(--color-surface-container);
+  color: var(--color-on-surface);
+  transform: translateY(-100%);
+  z-index: 51;
+}
+.format-toolbar button {
+  padding: calc(var(--space-base) * 2);
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  background: transparent;
+  color: inherit;
+  font-size: var(--text-label-sm);
+  cursor: pointer;
+}
+.format-toolbar button[aria-pressed="true"] {
+  color: var(--color-primary);
+  border-color: var(--color-primary);
+  background: var(--color-surface-container-high);
+}
+.format-toolbar button:focus-visible {
+  outline: 2px solid var(--color-tertiary);
+  outline-offset: 2px;
+}
