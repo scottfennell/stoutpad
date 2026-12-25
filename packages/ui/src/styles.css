@@ -857,6 +857,11 @@ body {
   grid-template-columns: auto minmax(0, 1fr);
   align-items: stretch;
 }
+/* A Mermaid block shows its diagram instead of the source (issue #17): the
+   grid rule above would beat the UA `[hidden]` rule, so hide it explicitly. */
+.note-editor .ProseMirror .code-block__body[hidden] {
+  display: none;
+}
 .note-editor .ProseMirror .code-block__line-numbers {
   margin: 0;
   padding: 0.875rem 0.75rem 0.875rem 0.875rem;
@@ -892,6 +897,10 @@ body {
 }
 .note-editor .ProseMirror .code-block__preview[hidden] {
   display: none;
+}
+/* No separator between the header and the diagram when the source is hidden. */
+.note-editor .ProseMirror .code-block__body[hidden] + .code-block__preview {
+  border-top: none;
 }
 .note-editor .ProseMirror .code-block__preview svg {
   display: block;
