@@ -1,6 +1,7 @@
 import { CodeBlockLowlight } from "@tiptap/extension-code-block-lowlight";
 import type { NodeViewProps } from "@tiptap/core";
-import { renderMermaidPreviewForBlock } from "./mermaid-preview.js";
+import { isMermaidLanguage, renderMermaidPreviewForBlock } from "./mermaid-preview.js";
+
 export const MermaidCodeBlock = CodeBlockLowlight.extend({
   addAttributes() {
     return {
@@ -19,7 +20,7 @@ export const MermaidCodeBlock = CodeBlockLowlight.extend({
   },
 });
 
-function createCodeBlockView({ node, updateAttributes }: NodeViewProps) {
+function createCodeBlockView({ node, updateAttributes, editor, getPos }: NodeViewProps) {
   const dom = document.createElement("figure");
   dom.className = "code-block";
 
@@ -66,7 +67,13 @@ function createCodeBlockView({ node, updateAttributes }: NodeViewProps) {
   dom.append(header, body, preview);
 
   let currentNode = node;
-  let collapsed = false;
+  // `undefined` means "follow the caret": a Mermaid block shows its diagram
+  // until the caret is inside it (issue #17), a plain code block shows its
+  // source. `true`/`false` pin the source open/closed for that block.
+  let pinned: boolean | undefined;
+  // The editor has no focus before the reader clicks into it, so a Mermaid
+  // block starts as a diagram even when the caret happens to sit inside it.
+  let editorBlurred = true;
   let previewFrame: number | null = null;
 
   const schedulePreview = (): void => {
@@ -77,10 +84,40 @@ function createCodeBlockView({ node, updateAttributes }: NodeViewProps) {
     });
   };
 
-  const syncCollapsed = (): void => {
-    body.hidden = collapsed;
-    collapseButton.textContent = collapsed ? "Show code" : "Hide code";
-    collapseButton.setAttribute("aria-expanded", String(!collapsed));
+  const isMermaid = (): boolean =>
+    isMermaidLanguage(normalizeLanguage(currentNode.attrs.language));
+
+  /** Whether the caret currently sits inside this block. */
+  const caretInside = (): boolean => {
+    if (editorBlurred) return false;
+    let pos: number | undefined;
+    try {
+      pos = getPos();
+    } catch {
+      return false;
+    }
+    if (typeof pos !== "number") return false;
+    const { from, to } = editor.state.selection;
+    return from >= pos && to <= pos + currentNode.nodeSize;
+  };
+
+  /** Whether the block's source is shown next to the diagram. */
+  const sourceVisible = (): boolean => {
+    if (pinned === true) return true;
+    if (isMermaid()) return caretInside();
+    return pinned !== false;
+  };
+
+  const syncSource = (): void => {
+    const visible = sourceVisible();
+    body.hidden = !visible;
+    collapseButton.textContent = visible ? "Hide code" : "Show code";
+    collapseButton.setAttribute("aria-expanded", String(visible));
+    collapseButton.setAttribute(
+      "aria-label",
+      visible ? "Hide the source code" : "Show the source code",
+    );
+    dom.dataset.sourceVisible = String(visible);
   };
 
   const commitLanguage = (): void => {
@@ -102,8 +139,15 @@ function createCodeBlockView({ node, updateAttributes }: NodeViewProps) {
 
   collapseButton.addEventListener("mousedown", (event) => event.preventDefault());
   collapseButton.addEventListener("click", () => {
-    collapsed = !collapsed;
-    syncCollapsed();
+    if (sourceVisible()) {
+      pinned = false;
+      // Hiding the source of the block the caret is in would edit invisible
+      // text, so the editor lets go of the focus first.
+      if (caretInside()) editor.commands.blur();
+    } else {
+      pinned = true;
+    }
+    syncSource();
   });
 
   const sync = (): void => {
@@ -116,9 +160,27 @@ function createCodeBlockView({ node, updateAttributes }: NodeViewProps) {
     if (document.activeElement !== languageInput) languageInput.value = language;
     code.className = language === "" ? "" : `language-${language}`;
     lineNumbers.textContent = lineNumberText(currentNode.textContent);
-    syncCollapsed();
+    syncSource();
     schedulePreview();
   };
+
+  // The source follows the caret, so the block re-reads the selection whenever
+  // it moves and whenever the editor gains or loses the focus.
+  const onEditorFocus = (): void => {
+    editorBlurred = false;
+    syncSource();
+  };
+  const onEditorBlur = (): void => {
+    editorBlurred = true;
+    syncSource();
+  };
+  const onSelectionUpdate = (): void => {
+    syncSource();
+  };
+
+  editor.on("focus", onEditorFocus);
+  editor.on("blur", onEditorBlur);
+  editor.on("selectionUpdate", onSelectionUpdate);
 
   sync();
 
@@ -144,6 +206,9 @@ function createCodeBlockView({ node, updateAttributes }: NodeViewProps) {
     },
     destroy() {
       if (previewFrame !== null) cancelAnimationFrame(previewFrame);
+      editor.off("focus", onEditorFocus);
+      editor.off("blur", onEditorBlur);
+      editor.off("selectionUpdate", onSelectionUpdate);
     },
   };
 }

@@ -1,8 +1,21 @@
 import mermaid from "mermaid";
+import { sanitizeMermaidSvg } from "./mermaid-svg.js";
 
 const MERMAID_LANGUAGES = new Set(["mermaid", "mmd", "mindmap"]);
 
-mermaid.initialize({ startOnLoad: false, suppressErrorRendering: true });
+/** Whether a fenced block's language is rendered as a Mermaid diagram. */
+export function isMermaidLanguage(language: string): boolean {
+  return MERMAID_LANGUAGES.has(language.trim().toLowerCase());
+}
+
+// `securityLevel` is pinned explicitly rather than left to Mermaid's default:
+// "strict" escapes diagram text and refuses script and HTML in labels. The
+// rendered SVG is sanitized again in `mermaid-svg.ts` before it is inserted.
+mermaid.initialize({
+  startOnLoad: false,
+  suppressErrorRendering: true,
+  securityLevel: "strict",
+});
 
 export async function renderMermaidPreviews(root: ParentNode): Promise<void> {
   const blocks = root.querySelectorAll<HTMLElement>(".code-block[data-language]");
@@ -18,7 +31,7 @@ export async function renderMermaidPreviewForBlock(block: HTMLElement): Promise<
 
   const text = code.textContent ?? "";
 
-  if (!MERMAID_LANGUAGES.has(language) || text.trim() === "") {
+  if (!isMermaidLanguage(language) || text.trim() === "") {
     preview.replaceChildren();
     preview.hidden = true;
     delete preview.dataset.renderVersion;
@@ -43,7 +56,14 @@ export async function renderMermaidPreviewForBlock(block: HTMLElement): Promise<
   try {
     const { svg } = await mermaid.render(pre.dataset.id ?? randomId(), text);
     if (preview.dataset.renderVersion !== version) return;
-    preview.innerHTML = svg.trim();
+    // The diagram is third-party markup: it is sanitized and then inserted as
+    // parsed nodes, never as an `innerHTML` string.
+    const safe = sanitizeMermaidSvg(svg.trim());
+    if (!safe) {
+      preview.replaceChildren(renderError(new Error("the diagram could not be parsed safely")));
+      return;
+    }
+    preview.replaceChildren(safe);
   } catch (error) {
     if (preview.dataset.renderVersion !== version) return;
     preview.replaceChildren(renderError(error));
