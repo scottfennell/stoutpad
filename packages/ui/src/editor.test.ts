@@ -49,6 +49,14 @@ describe("markdownToTipTapDoc", () => {
     expect(bold?.text).toBe("buy");
   });
 
+  it("maps strikethrough and highlight to their editor marks", () => {
+    const doc = markdownToTipTapDoc("~~gone~~ and ==kept==\n");
+    const paragraph = doc.content?.[0];
+    const marks = (paragraph?.content ?? []).map((node) =>
+      (node.marks ?? []).map((mark) => mark.type));
+    expect(marks).toEqual([["strikethrough"], [], ["highlight"]]);
+  });
+
   it("never produces empty text nodes (a paragraph with no text has no content)", () => {
     const doc = markdownToTipTapDoc("\n\n");
     expect(doc.content).toEqual([{ type: "paragraph" }]);
@@ -56,6 +64,11 @@ describe("markdownToTipTapDoc", () => {
 });
 
 describe("tipTapDocToMarkdown round-trip", () => {
+  it("round-trips strikethrough and highlight through the canonical Markdown", () => {
+    const markdown = "~~gone~~ and ==kept==\n";
+    expect(tipTapDocToMarkdown(markdownToTipTapDoc(markdown))).toBe(markdown);
+  });
+
   it("serializes a parsed doc back to equivalent Markdown", () => {
     const markdown = tipTapDocToMarkdown(markdownToTipTapDoc(SAMPLE));
     expect(markdown).toBe(SAMPLE);

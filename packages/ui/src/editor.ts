@@ -72,6 +72,8 @@ const MARK_NAME: Record<InlineMark, string> = {
   bold: "bold",
   italic: "italic",
   code: "code",
+  strikethrough: "strikethrough",
+  highlight: "highlight",
 };
 
 function spanToTextNode(span: MarkdownSpan): JSONContent | null {
@@ -187,12 +189,24 @@ export function markdownToTipTapDoc(markdown: string): JSONContent {
   };
 }
 
+/**
+ * The canonical Markdown for a text node's marks.
+ *
+ * The canonical grammar carries at most one emphasis mark per run
+ * (ADR 0018), so the marks are applied in a fixed precedence: `code` first
+ * (a code span is literal text), then bold, italic, strikethrough and
+ * highlight. The editor keeps the marks mutually exclusive, so a run with
+ * several of them can only come from a keyboard shortcut layered on top of
+ * another mark; the precedence decides which one survives the save.
+ */
 function textNodeToMarkdown(node: JSONContent): string {
   const text = node.text ?? "";
   const marks = new Set((node.marks ?? []).map((mark) => mark.type));
   if (marks.has("code")) return `\`${text}\``;
   if (marks.has("bold")) return `**${text}**`;
   if (marks.has("italic")) return `*${text}*`;
+  if (marks.has("strikethrough")) return `~~${text}~~`;
+  if (marks.has("highlight")) return `==${text}==`;
   return text;
 }
 

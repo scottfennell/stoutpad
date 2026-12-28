@@ -24,6 +24,11 @@ serialization decision before they can be offered. Table and image block control
 belong to the linked table work (ADR 0014) and are not duplicated here. These
 remaining capabilities stay tracked on #21.
 
+**Update (2026-12-28, ADR 0018):** strikethrough (`~~…~~`) and highlight
+(`==…==`) have since been given their serialization decision and joined the
+toolbar. Underline and alignment remain excluded for the reasons recorded in
+ADR 0018.
+
 Inside a table cell the toolbar does not appear at all: a cell holds one
 paragraph, so the block-type commands do not apply there, and the table's own
 row/column/header controls (ADR 0014) remain the contextual affordance. Alt+F10

@@ -114,6 +114,27 @@ describe("parseInline", () => {
     ]);
   });
 
+  it("splits strikethrough and highlight runs out of surrounding text", () => {
+    expect(parseInline("a ~~b~~ c ==d== e")).toEqual([
+      { text: "a ", marks: [] },
+      { text: "b", marks: ["strikethrough"] },
+      { text: " c ", marks: [] },
+      { text: "d", marks: ["highlight"] },
+      { text: " e", marks: [] },
+    ]);
+  });
+
+  it("leaves an unmatched emphasis delimiter as plain text", () => {
+    expect(parseInline("a ~~b c")).toEqual([{ text: "a ~~b c", marks: [] }]);
+    expect(parseInline("a ==b c")).toEqual([{ text: "a ==b c", marks: [] }]);
+  });
+
+  it("does not re-interpret emphasis delimiters inside a code span", () => {
+    expect(parseInline("`~~not struck~~`")).toEqual([
+      { text: "~~not struck~~", marks: ["code"] },
+    ]);
+  });
+
   it("returns a single empty span for empty text", () => {
     expect(parseInline("")).toEqual([{ text: "", marks: [] }]);
   });

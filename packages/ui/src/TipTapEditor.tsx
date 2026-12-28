@@ -45,6 +45,7 @@ import {
 } from "./wikilink-decoration.js";
 import { TextSelection } from "@tiptap/pm/state";
 import { FormatToolbar, formatCommands, type FormatCommandId } from "./format-toolbar.js";
+import { Highlight, Strikethrough } from "./emphasis-marks.js";
 import { tableExtensions } from "./table-extensions.js";
 
 const lowlight = createLowlight(common);
@@ -56,6 +57,9 @@ const BASE_EXTENSIONS = [
   TaskList,
   TaskItem.configure({ nested: true }),
   Image,
+  // The emphasis marks issue #21 asked for beyond bold and italic (ADR 0018).
+  Strikethrough,
+  Highlight,
   MermaidCodeBlock.configure({
     lowlight,
   }),
@@ -277,7 +281,9 @@ export function TipTapEditor({
       const selection = editor.state.selection;
       const heading = editor.isActive("heading") ? editor.getAttributes("heading").level as 1 | 2 | 3 | 4 | 5 | 6 : null;
       return { from: selection.from, to: selection.to, textSelection: selection instanceof TextSelection,
-        bold: editor.isActive("bold"), italic: editor.isActive("italic"), heading };
+        bold: editor.isActive("bold"), italic: editor.isActive("italic"),
+        strikethrough: editor.isActive("strikethrough"), highlight: editor.isActive("highlight"),
+        heading };
     },
   });
 
@@ -303,8 +309,23 @@ export function TipTapEditor({
     if (!editor) return;
     const saved = editor.state.selection;
     switch (id) {
-      case "bold": editor.chain().focus().toggleBold().run(); break;
-      case "italic": editor.chain().focus().toggleItalic().run(); break;
+      // The emphasis marks are mutually exclusive (ADR 0018): applying one
+      // clears the others on the selection, so a format is never silently
+      // dropped on save. The last mark the reader asked for wins.
+      case "bold":
+        editor.chain().focus().unsetMark("strikethrough").unsetMark("highlight").toggleBold().run();
+        break;
+      case "italic":
+        editor.chain().focus().unsetMark("strikethrough").unsetMark("highlight").toggleItalic().run();
+        break;
+      case "strikethrough":
+        editor.chain().focus().unsetMark("bold").unsetMark("italic").unsetMark("highlight")
+          .toggleMark("strikethrough").run();
+        break;
+      case "highlight":
+        editor.chain().focus().unsetMark("bold").unsetMark("italic").unsetMark("strikethrough")
+          .toggleMark("highlight").run();
+        break;
       case "heading1": editor.chain().focus().toggleHeading({ level: 1 }).run(); break;
       case "heading2": editor.chain().focus().toggleHeading({ level: 2 }).run(); break;
       case "heading3": editor.chain().focus().toggleHeading({ level: 3 }).run(); break;

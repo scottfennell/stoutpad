@@ -1560,3 +1560,12 @@ body {
   outline: 2px solid var(--color-tertiary);
   outline-offset: 2px;
 }
+/* Emphasis marks (ADR 0018): `==highlight==` renders as a marked run. The
+   browser default for <mark> is a bright yellow that breaks the Technical
+   Umber palette, so it is re-tinted here. */
+mark {
+  background: var(--color-primary-container);
+  color: var(--color-on-primary-container);
+  border-radius: 2px;
+  padding: 0 2px;
+}

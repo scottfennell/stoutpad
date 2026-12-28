@@ -376,6 +376,51 @@ describe("TipTapEditor formatting toolbar", () => {
     view.unmount();
     expect(editor).toBeNull();
   });
+  it("applies strikethrough and highlight as canonical Markdown", async () => {
+    let editor: Editor | null = null;
+    const onChange = vi.fn();
+    render(
+      <TipTapEditor
+        markdown={"Ship the walking skeleton.\n"}
+        onChange={onChange}
+        onEditorReady={(value) => { editor = value; }}
+      />,
+    );
+    await waitFor(() => expect(editor).not.toBeNull());
+    const instance = editor as unknown as Editor;
+    const text = screen.getByText("Ship the walking skeleton.").firstChild!;
+    const from = instance.view.posAtDOM(text, 0);
+    const length = text.textContent!.length;
+    act(() => { instance.commands.setTextSelection({ from, to: from + length }); });
+    fireEvent.click(screen.getByRole("button", { name: "Strikethrough" }));
+    expect(onChange.mock.calls.at(-1)?.[0]).toBe("~~Ship the walking skeleton.~~\n");
+    // The mark can be taken back off again, which keeps the note canonical.
+    act(() => { instance.commands.setTextSelection({ from, to: from + length }); });
+    fireEvent.click(screen.getByRole("button", { name: "Strikethrough" }));
+    expect(onChange.mock.calls.at(-1)?.[0]).toBe("Ship the walking skeleton.\n");
+    act(() => { instance.commands.setTextSelection({ from, to: from + length }); });
+    fireEvent.click(screen.getByRole("button", { name: "Highlight" }));
+    expect(onChange.mock.calls.at(-1)?.[0]).toBe("==Ship the walking skeleton.==\n");
+  });
+  it("keeps the emphasis marks exclusive so no format is silently dropped", async () => {
+    let editor: Editor | null = null;
+    const onChange = vi.fn();
+    render(
+      <TipTapEditor
+        markdown={"Ship the **walking** skeleton.\n"}
+        onChange={onChange}
+        onEditorReady={(value) => { editor = value; }}
+      />,
+    );
+    await waitFor(() => expect(editor).not.toBeNull());
+    const instance = editor as unknown as Editor;
+    const text = screen.getByText("walking").firstChild!;
+    const from = instance.view.posAtDOM(text, 0);
+    act(() => { instance.commands.setTextSelection({ from, to: from + 7 }); });
+    // Bold is replaced by strikethrough rather than silently dropped beside it.
+    fireEvent.click(screen.getByRole("button", { name: "Strikethrough" }));
+    expect(onChange.mock.calls.at(-1)?.[0]).toBe("Ship the ~~walking~~ skeleton.\n");
+  });
   it("hides the toolbar in read-only mode even with a selection", async () => {
     let editor: Editor | null = null;
     render(<TipTapEditor markdown="Some text\n" editable={false} onEditorReady={(value) => { editor = value; }} />);
