@@ -10,7 +10,8 @@
  * Scope for this slice (see `docs/adr/0002-editor-seam-and-tiptap.md`): the block
  * grammar Stout's editor renders today — headings, paragraphs, fenced code
  * blocks, bullet lists, GFM pipe tables, and task lists (checkboxes) — plus a minimal
- * inline grammar (`**bold**`, `*italic*`, `` `code` ``, and `[[wikilinks]]`).
+ * inline grammar (`**bold**`, `*italic*`, `` `code` ``, `~~strikethrough~~`,
+ * `==highlight==`, and `[[wikilinks]]`).
  * Nested lists are flattened to a single level and other constructs degrade to
  * paragraphs; richer grammar lands in later slices.
  */
@@ -18,8 +19,20 @@
 /** A heading level, `#` (1) through `######` (6). */
 export type HeadingLevel = 1 | 2 | 3 | 4 | 5 | 6;
 
-/** An inline formatting mark applied to a run of text. */
-export type InlineMark = "bold" | "italic" | "code";
+/**
+ * An inline formatting mark applied to a run of text.
+ *
+ * The emphasis marks (`bold`, `italic`, `strikethrough`, `highlight`) are
+ * mutually exclusive in the canonical grammar: a run carries at most one of
+ * them, and `code` wins over all of them (a code span is literal text).
+ * See `docs/adr/0018-emphasis-marks-strikethrough-and-highlight.md`.
+ */
+export type InlineMark =
+  | "bold"
+  | "italic"
+  | "code"
+  | "strikethrough"
+  | "highlight";
 
 /**
  * A `[[wikilink]]` to another note by its **title** (see `core/wikilink`).
@@ -491,9 +504,10 @@ function isFrontmatterEmpty(frontmatter: Frontmatter): boolean {
 
 // A `[[wikilink]]` is matched first and atomically, so its inner text is never
 // re-interpreted as bold/italic/code. Group map: 1 `[[`, 2 link inner, 3 code
-// fence (backref `\3`), 4 code text, 5 `**`, 6 bold text, 7 `*`, 8 italic text.
+// fence (backref `\3`), 4 code text, 5 `**`, 6 bold text, 7 `*`, 8 italic text,
+// 9 `~~`, 10 strikethrough text, 11 `==`, 12 highlight text.
 const INLINE =
-  /(\[\[)([^\]\n]+?)\]\]|(`+)([^`]+?)\3|(\*\*)([^*]+?)\*\*|(\*)([^*]+?)\*/su;
+  /(\[\[)([^\]\n]+?)\]\]|(`+)([^`]+?)\3|(\*\*)([^*]+?)\*\*|(\*)([^*]+?)\*|(~~)([^~]+?)~~|(==)([^=]+?)==/su;
 
 /** Pattern matching a single `[[wikilink]]`; group 1 is the inner `target|alias`. */
 const WIKILINK = /\[\[([^\]\n]+?)\]\]/gu;
@@ -541,10 +555,10 @@ export function extractWikiLinks(markdown: string): WikiLink[] {
 /**
  * Resolve a run of inline Markdown into formatted {@link MarkdownSpan spans}.
  *
- * Supports `**bold**`, `*italic*`, `` `code` ``, and `[[wikilinks]]`; marks are
- * not nested or combined. A wikilink span keeps the literal `[[…]]` as its `text`
- * (so it serializes back unchanged) and carries the parsed {@link WikiLink} in
- * `link`. Always returns at least one span (possibly empty) so callers can map
+ * Supports `**bold**`, `*italic*`, `` `code` ``, `~~strikethrough~~`,
+ * `==highlight==`, and `[[wikilinks]]`; marks are not nested or combined. A
+ * wikilink span keeps the literal `[[…]]` as its `text` (so it serializes back
+ * unchanged) and carries the parsed {@link WikiLink} in `link`. Always returns at least one span (possibly empty) so callers can map
  * directly to editor text nodes.
  */
 export function parseInline(text: string): MarkdownSpan[] {
@@ -582,9 +596,15 @@ export function parseInline(text: string): MarkdownSpan[] {
     } else if (match[5] !== undefined) {
       pushPlain();
       spans.push({ text: match[6], marks: ["bold"] });
-    } else {
+    } else if (match[7] !== undefined) {
       pushPlain();
       spans.push({ text: match[8], marks: ["italic"] });
+    } else if (match[9] !== undefined) {
+      pushPlain();
+      spans.push({ text: match[10], marks: ["strikethrough"] });
+    } else {
+      pushPlain();
+      spans.push({ text: match[12], marks: ["highlight"] });
     }
     rest = rest.slice(match.index + match[0].length);
   }

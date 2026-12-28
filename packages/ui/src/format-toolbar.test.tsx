@@ -23,6 +23,18 @@ describe("FormatToolbar", () => {
     fireEvent(screen.getByRole("button", { name: "Bold" }), event);
     expect(event.defaultPrevented).toBe(true);
   });
+  it("offers strikethrough and highlight with their own active states", () => {
+    const commands = formatCommands({
+      bold: false,
+      italic: false,
+      strikethrough: true,
+      highlight: false,
+      heading: null,
+    });
+    expect(commands.find((command) => command.id === "strikethrough")?.active).toBe(true);
+    expect(commands.find((command) => command.id === "highlight")?.active).toBe(false);
+  });
+
   it("marks paragraph only when no heading is active", () => {
     expect(formatCommands({ bold: false, italic: true, heading: 4 }).every((c) => c.id !== "paragraph" || !c.active)).toBe(true);
     expect(formatCommands({ bold: false, italic: false, heading: null }).at(-1)?.active).toBe(true);
