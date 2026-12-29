@@ -43,7 +43,8 @@ import {
   WikiLinkDecoration,
   refreshWikiLinkDecorations,
 } from "./wikilink-decoration.js";
-import { TextSelection } from "@tiptap/pm/state";
+import { NodeSelection, TextSelection } from "@tiptap/pm/state";
+import { ImageControls } from "./image-controls.js";
 import { FormatToolbar, formatCommands, type FormatCommandId } from "./format-toolbar.js";
 import { Highlight, Strikethrough } from "./emphasis-marks.js";
 import { tableExtensions } from "./table-extensions.js";
@@ -197,6 +198,7 @@ export function TipTapEditor({
   const [tableNotice, setTableNotice] = useState("");
   const formatControlsRef = useRef<HTMLDivElement>(null);
   const tableControlsRef = useRef<HTMLDivElement>(null);
+  const imageControlsRef = useRef<HTMLDivElement>(null);
   const [suggest, setSuggest] = useState<SuggestState | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
   const suggestRef = useRef<SuggestState | null>(null);
@@ -218,9 +220,9 @@ export function TipTapEditor({
   // ProseMirror-level key handling for the open popup (idiomatic + non-fighting).
   const handleKeyDown = useCallback((_view: unknown, event: KeyboardEvent): boolean => {
     if (event.altKey && event.key === "F10") {
-      const button = formatControlsRef.current?.querySelector("button") ?? tableControlsRef.current?.querySelector("button");
-      if (button) {
-        button.focus();
+      const control = formatControlsRef.current?.querySelector("button") ?? tableControlsRef.current?.querySelector("button") ?? imageControlsRef.current?.querySelector("input");
+      if (control) {
+        control.focus();
         return true;
       }
     }
@@ -272,6 +274,16 @@ export function TipTapEditor({
   const inTable = useEditorState({
     editor,
     selector: ({ editor }) => editor?.isActive("table") ?? false,
+  });
+
+  const imageState = useEditorState({
+    editor,
+    selector: ({ editor }) => {
+      const selection = editor?.state.selection;
+      return selection instanceof NodeSelection && selection.node.type.name === "image"
+        ? { pos: selection.from, alt: String(selection.node.attrs.alt ?? "") }
+        : null;
+    },
   });
 
   const formatState = useEditorState({
@@ -413,6 +425,18 @@ export function TipTapEditor({
           )}
         </>
       )}
+      {editable && editor && imageState && <div ref={imageControlsRef}>
+        <ImageControls alt={imageState.alt} onAltChange={(alt) => {
+          editor.commands.command(({ tr, dispatch }) => {
+            const node = tr.doc.nodeAt(imageState.pos);
+            if (!node || node.type.name !== "image") return false;
+            tr.setNodeMarkup(imageState.pos, undefined, { ...node.attrs, alt });
+            tr.setSelection(NodeSelection.create(tr.doc, imageState.pos));
+            dispatch?.(tr);
+            return true;
+          });
+        }} onDelete={() => editor.chain().focus().deleteSelection().run()} />
+      </div>}
       {tableNotice && <p role="status" className="table-notice">{tableNotice}</p>}
       {showFormat && formatState && <div ref={formatControlsRef}><FormatToolbar commands={formatCommands(formatState)} onCommand={runFormat} position={formatPosition} /></div>}
       <EditorContent editor={editor} />
