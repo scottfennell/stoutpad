@@ -135,6 +135,18 @@ describe("image bridge", () => {
     expect(tipTapDocToMarkdown(markdownToTipTapDoc(markdown))).toBe(markdown);
   });
 
+  it("preserves surrounding canonical bytes when changing or deleting an image", () => {
+    const markdown = "# Title\n\n![old](assets/x.png)\n\nAfter **text**.\n";
+    const doc = markdownToTipTapDoc(markdown);
+    expect(tipTapDocToMarkdown(doc)).toBe(markdown);
+    doc.content![1].attrs!.alt = "new alt";
+    const edited = "# Title\n\n![new alt](assets/x.png)\n\nAfter **text**.\n";
+    expect(tipTapDocToMarkdown(doc)).toBe(edited);
+    expect(tipTapDocToMarkdown(markdownToTipTapDoc(edited))).toBe(edited);
+    doc.content!.splice(1, 1);
+    expect(tipTapDocToMarkdown(doc)).toBe("# Title\n\nAfter **text**.\n");
+  });
+
   it("leaves an external image URL untranslated", () => {
     const doc = markdownToTipTapDoc("![x](https://example.com/x.png)\n");
     expect(doc.content).toEqual([

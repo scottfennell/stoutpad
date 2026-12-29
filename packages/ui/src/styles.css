@@ -1466,19 +1466,19 @@ body {
 /* GFM tables share one editor implementation across browser and Electron. */
 .note-editor { min-width: 0; max-width: 100%; }
 .table-insert { margin-bottom: var(--gutter); }
-.table-insert, .table-controls .btn {
+.table-insert, .table-controls .btn, .image-controls .btn {
   padding: calc(var(--space-base) * 2);
   background: var(--color-surface-container-low);
   color: var(--color-on-surface-variant);
   border-color: var(--color-outline-variant);
   font-size: var(--text-label-sm);
 }
-.table-insert:hover, .table-controls .btn:hover {
+.table-insert:hover, .table-controls .btn:hover, .image-controls .btn:hover {
   background: var(--color-surface-container-high);
   color: var(--color-primary);
   border-color: var(--color-primary);
 }
-.table-controls {
+.table-controls, .image-controls {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -1524,7 +1524,8 @@ body {
   pointer-events: none;
   background: color-mix(in srgb, var(--color-tertiary) 20%, transparent);
 }
-.table-controls .btn:focus-visible, .table-insert:focus-visible {
+.table-controls .btn:focus-visible, .table-insert:focus-visible,
+.image-controls .btn:focus-visible, .image-controls input:focus-visible {
   outline: 2px solid var(--color-tertiary);
   outline-offset: 2px;
 }
@@ -1568,4 +1569,14 @@ mark {
   color: var(--color-on-primary-container);
   border-radius: 2px;
   padding: 0 2px;
+}
+
+.image-controls label { color: var(--color-on-surface); font-size: var(--text-label-sm); }
+.image-controls input {
+  margin-left: var(--space-base);
+  padding: calc(var(--space-base) * 2);
+  color: var(--color-on-surface);
+  background: var(--color-surface-container-low);
+  border: 1px solid var(--color-outline-variant);
+  border-radius: var(--radius);
 }

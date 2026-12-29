@@ -461,3 +461,42 @@ describe("TipTapEditor formatting toolbar", () => {
     expect(screen.queryByTestId("format-toolbar")).toBeNull();
   });
 });
+
+describe("image controls", () => {
+  it("edits alt text, preserves surrounding bytes, and survives reload", async () => {
+    let editor: Editor | null = null;
+    const onChange = vi.fn();
+    const markdown = "# Title\n\n![old](assets/x.png)\n\nAfter **text**.\n";
+    const view = render(<TipTapEditor markdown={markdown} onChange={onChange} onEditorReady={(value) => { editor = value; }} />);
+    await waitFor(() => expect(editor).not.toBeNull());
+    const instance = editor as unknown as Editor;
+    expect(screen.queryByRole("group", { name: "Image controls" })).toBeNull();
+    act(() => { instance.commands.setNodeSelection(7); });
+    const input = screen.getByRole("textbox", { name: "Alt text" });
+    fireEvent.keyDown(instance.view.dom, { key: "F10", altKey: true });
+    expect(document.activeElement).toBe(input);
+    fireEvent.change(input, { target: { value: "new alt" } });
+    const saved = "# Title\n\n![new alt](assets/x.png)\n\nAfter **text**.\n";
+    expect(onChange.mock.calls.at(-1)?.[0]).toBe(saved);
+    fireEvent.change(input, { target: { value: "new] alt" } });
+    expect(screen.getByRole("status").textContent).toContain("cannot contain ]");
+    expect(onChange.mock.calls.at(-1)?.[0]).toBe(saved);
+    view.unmount();
+    render(<TipTapEditor markdown={saved} />);
+    expect((await screen.findByRole("img")).getAttribute("alt")).toBe("new alt");
+  });
+
+  it("deletes the sole image and leaves a valid editable document", async () => {
+    let editor: Editor | null = null;
+    const onChange = vi.fn();
+    render(<TipTapEditor markdown={"![old](assets/x.png)\n"} onChange={onChange} onEditorReady={(value) => { editor = value; }} />);
+    await waitFor(() => expect(editor).not.toBeNull());
+    const instance = editor as unknown as Editor;
+    act(() => { instance.commands.setNodeSelection(0); });
+    fireEvent.click(screen.getByRole("button", { name: "Delete image" }));
+    expect(onChange.mock.calls.at(-1)?.[0]).toBe("\n");
+    expect(instance.state.doc.check()).toBeUndefined();
+    expect(instance.getJSON().content?.[0]?.type).toBe("paragraph");
+    expect(screen.queryByRole("group", { name: "Image controls" })).toBeNull();
+  });
+});
