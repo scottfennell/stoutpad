@@ -4,16 +4,15 @@
  * (`==highlighted text==`).
  *
  * They are local TipTap marks rather than new dependencies: the editor only
- * needs a tag to render, a parser rule for pasted HTML, and the exclusivity
- * rules below. The canonical Markdown representation lives in `core/markdown`
- * (`~~…~~`, `==…==`); this module only teaches the editor about the two new
- * formats.
+ * needs a tag to render and a parser rule for pasted HTML. The canonical
+ * Markdown representation lives in `core/markdown` (`~~…~~`, `==…==`); this
+ * module only teaches the editor about the two new formats.
  *
- * **Exclusivity.** The canonical grammar gives a run of text at most one
- * emphasis mark (ADR 0018). ProseMirror's `excludes` implements that: adding
- * one of these marks removes the other emphasis marks from the same range, so
- * a format is never silently dropped. `code` is deliberately *not* excluded:
- * a code span excludes every other mark, so code always wins.
+ * **Combination.** The emphasis marks combine (ADR 0020): a run of text may
+ * carry more than one of them, so neither mark excludes the others. The
+ * canonical grammar writes the combination back out (`**~~both~~**`), so no
+ * format is silently dropped on save. `code` still excludes every other mark
+ * — a code span is literal text, so code always wins.
  */
 
 import { Mark, mergeAttributes } from "@tiptap/core";
@@ -21,8 +20,6 @@ import { Mark, mergeAttributes } from "@tiptap/core";
 /** GFM strikethrough: `~~struck text~~`. */
 export const Strikethrough = Mark.create({
   name: "strikethrough",
-  // Space-separated mark names (ProseMirror `MarkSpec.excludes`).
-  excludes: "bold italic highlight",
   parseHTML() {
     return [{ tag: "s" }, { tag: "del" }, { tag: "strike" }];
   },
@@ -34,7 +31,6 @@ export const Strikethrough = Mark.create({
 /** Stout's highlight extension: `==highlighted text==`. */
 export const Highlight = Mark.create({
   name: "highlight",
-  excludes: "bold italic strikethrough",
   parseHTML() {
     return [{ tag: "mark" }];
   },

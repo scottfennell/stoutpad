@@ -6,8 +6,10 @@ import {
   parseInline,
   parseMarkdown,
   parseWikiLink,
+  serializeInline,
   serializeMarkdown,
   spansToPlainText,
+  type InlineMark,
   type MarkdownDocument,
 } from "./markdown.js";
 
@@ -170,6 +172,83 @@ describe("parseInline", () => {
 
   it("treats an empty-target `[[ ]]` as plain text, not a link", () => {
     expect(parseInline("x [[ ]] y")).toEqual([{ text: "x [[ ]] y", marks: [] }]);
+  });
+});
+
+describe("combined emphasis marks", () => {
+  it("carries both marks on a nested run and writes it back byte-identically", () => {
+    // The issue's example: bold with an italic tail. The tail carries both
+    // marks, and the canonical serializer writes the same bytes back.
+    expect(parseInline("**bold *italic***")).toEqual([
+      { text: "bold ", marks: ["bold"] },
+      { text: "italic", marks: ["bold", "italic"] },
+    ]);
+    expect(serializeInline(parseInline("**bold *italic***"))).toBe("**bold *italic***");
+  });
+
+  it("reads a run of three asterisks as bold *and* italic", () => {
+    expect(parseInline("***both***")).toEqual([
+      { text: "both", marks: ["bold", "italic"] },
+    ]);
+    expect(serializeInline(parseInline("***both***"))).toBe("***both***");
+  });
+
+  it("round-trips bold + italic, bold + strikethrough and strikethrough + highlight", () => {
+    const cases: { markdown: string; marks: InlineMark[] }[] = [
+      { markdown: "**bold *italic***", marks: ["bold", "italic"] },
+      { markdown: "**~~both~~**", marks: ["bold", "strikethrough"] },
+      { markdown: "~~==both==~~", marks: ["strikethrough", "highlight"] },
+    ];
+    for (const { markdown, marks } of cases) {
+      const spans = parseInline(markdown);
+      expect(
+        spans.some((span) => marks.every((mark) => span.marks.includes(mark))),
+      ).toBe(true);
+      expect(serializeInline(spans)).toBe(markdown);
+    }
+  });
+
+  it("nests a mark that covers only part of a run inside the mark that covers all of it", () => {
+    // `**a *b* c**` is a bold run whose middle is also italic.
+    expect(parseInline("**a *b* c**")).toEqual([
+      { text: "a ", marks: ["bold"] },
+      { text: "b", marks: ["bold", "italic"] },
+      { text: " c", marks: ["bold"] },
+    ]);
+    expect(serializeInline(parseInline("**a *b* c**"))).toBe("**a *b* c**");
+  });
+
+  it("keeps the bytes of notes that use a single mark", () => {
+    const notes = [
+      "a **b** c",
+      "a *b* c",
+      "a ~~b~~ c",
+      "a ==b== c",
+      "a `b` c",
+      "**one****two**",
+      "see [[Note Name]] now",
+    ];
+    for (const note of notes) {
+      expect(serializeInline(parseInline(note))).toBe(note);
+    }
+  });
+
+  it("is deterministic: the same content always yields the same bytes", () => {
+    const markdown = "**bold *italic*** and ***both***";
+    const once = serializeInline(parseInline(markdown));
+    expect(serializeInline(parseInline(once))).toBe(once);
+    expect(once).toBe("**bold *italic*** and ***both***");
+  });
+
+  it("leaves a code span literal, so code still wins over the emphasis marks", () => {
+    expect(parseInline("`**not bold**`")).toEqual([
+      { text: "**not bold**", marks: ["code"] },
+    ]);
+    expect(serializeInline(parseInline("`**not bold**`"))).toBe("`**not bold**`");
+  });
+
+  it("keeps a spaced-out delimiter as literal text", () => {
+    expect(parseInline("a * b * c")).toEqual([{ text: "a * b * c", marks: [] }]);
   });
 });
 

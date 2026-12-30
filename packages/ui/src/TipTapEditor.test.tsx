@@ -402,7 +402,7 @@ describe("TipTapEditor formatting toolbar", () => {
     fireEvent.click(screen.getByRole("button", { name: "Highlight" }));
     expect(onChange.mock.calls.at(-1)?.[0]).toBe("==Ship the walking skeleton.==\n");
   });
-  it("keeps the emphasis marks exclusive so no format is silently dropped", async () => {
+  it("combines the emphasis marks so no format is silently dropped", async () => {
     let editor: Editor | null = null;
     const onChange = vi.fn();
     render(
@@ -417,9 +417,45 @@ describe("TipTapEditor formatting toolbar", () => {
     const text = screen.getByText("walking").firstChild!;
     const from = instance.view.posAtDOM(text, 0);
     act(() => { instance.commands.setTextSelection({ from, to: from + 7 }); });
-    // Bold is replaced by strikethrough rather than silently dropped beside it.
+    // Strikethrough joins the bold instead of replacing it (ADR 0020).
     fireEvent.click(screen.getByRole("button", { name: "Strikethrough" }));
-    expect(onChange.mock.calls.at(-1)?.[0]).toBe("Ship the ~~walking~~ skeleton.\n");
+    expect(onChange.mock.calls.at(-1)?.[0]).toBe("Ship the **~~walking~~** skeleton.\n");
+  });
+  it("keeps both marks when bold is applied on top of italic, through a reload", async () => {
+    let editor: Editor | null = null;
+    const onChange = vi.fn();
+    const { unmount } = render(
+      <TipTapEditor
+        markdown={"Ship the walking skeleton.\n"}
+        onChange={onChange}
+        onEditorReady={(value) => { editor = value; }}
+      />,
+    );
+    await waitFor(() => expect(editor).not.toBeNull());
+    const instance = editor as unknown as Editor;
+    const text = screen.getByText("Ship the walking skeleton.").firstChild!;
+    const from = instance.view.posAtDOM(text, 0);
+    act(() => { instance.commands.setTextSelection({ from, to: from + 4 }); });
+    fireEvent.click(screen.getByRole("button", { name: "Bold" }));
+    fireEvent.click(screen.getByRole("button", { name: "Italic" }));
+    const saved = onChange.mock.calls.at(-1)?.[0];
+    // Both marks survive the save: the canonical Markdown carries them.
+    expect(saved).toBe("***Ship*** the walking skeleton.\n");
+    unmount();
+
+    // Reloading the saved note keeps both marks on the run.
+    const reloaded = vi.fn();
+    render(
+      <TipTapEditor
+        markdown={saved}
+        onChange={reloaded}
+        onEditorReady={(value) => { editor = value; }}
+      />,
+    );
+    await waitFor(() => expect(editor).not.toBeNull());
+    const reloadedRun = screen.getByText("Ship");
+    expect(reloadedRun.closest("strong")).toBeTruthy();
+    expect(reloadedRun.closest("em")).toBeTruthy();
   });
   it("hides the toolbar in read-only mode even with a selection", async () => {
     let editor: Editor | null = null;
