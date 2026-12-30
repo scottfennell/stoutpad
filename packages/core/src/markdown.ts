@@ -1016,6 +1016,11 @@ function sameInlineMarks(left: InlineItem, right: InlineItem): boolean {
 function emitInline(items: InlineItem[]): string {
   if (items.length === 0) return "";
   if (items.length === 1) return emitInlineItem(items[0]);
+  // A code span is literal text: it never takes part in a nested run, so it
+  // splits the run around it instead of being pulled into a mark.
+  if (items.some((item) => item.marks.includes("code"))) {
+    return items.map(emitInlineItem).join("");
+  }
   const common = commonInlineMarks(items);
   if (common.length === 0) {
     const runs = splitInlineRuns(items);
