@@ -590,6 +590,7 @@ interface InlineNode {
   canOpen?: boolean;
   /** Whether the run may close a span (delimiter nodes). */
   canClose?: boolean;
+  legacyClose?: boolean;
   /** The mark a marked node applies. */
   mark?: InlineMark;
   /** The content of a marked node. */
@@ -625,12 +626,21 @@ function findCodeFence(text: string, from: number, fence: number): number {
 /**
  * Whether a character may sit directly next to a delimiter run.
  *
- * A run may only open a span when the text after it is not whitespace, and it
- * may only close one when the text before it is not — the same left/right
- * flanking rule CommonMark uses, so `* spaced *` stays literal text.
+ * Non-whitespace is needed at a delimiter boundary, apart from the legacy
+ * trailing-space exception handled separately during the scan.
  */
 function isInlineBoundary(char: string | undefined): boolean {
   return char !== undefined && !/\s/u.test(char);
+}
+
+/** CommonMark left- and right-flanking tests for a delimiter run. */
+function delimiterFlanking(before: string | undefined, after: string | undefined): { open: boolean; close: boolean } {
+  const whitespace = (char: string | undefined): boolean => char === undefined || /\s/u.test(char);
+  const punctuation = (char: string | undefined): boolean => char !== undefined && /[\p{P}\p{S}]/u.test(char);
+  return {
+    open: !whitespace(after) && (!punctuation(after) || whitespace(before) || punctuation(before)),
+    close: !whitespace(before) && (!punctuation(before) || whitespace(after) || punctuation(after)),
+  };
 }
 
 /**
@@ -655,13 +665,21 @@ function scanInline(text: string): InlineNode[] {
   while (index < text.length) {
     const char = text[index];
 
+    if (char === "\\" && index + 1 < text.length && /[\\*~=`\s]/u.test(text[index + 1])) {
+      plain += text[index + 1];
+      index += 2;
+      continue;
+    }
+
     // A code span: literal text, never re-interpreted.
     if (char === "`") {
       const fence = runLength(text, index, "`");
       const close = findCodeFence(text, index + fence, fence);
       if (close !== -1 && close > index + fence) {
         flush();
-        nodes.push({ kind: "code", text: text.slice(index + fence, close) });
+        let content = text.slice(index + fence, close).replace(/\n/gu, " ");
+        if (content.startsWith(" ") && content.endsWith(" ") && content.trim() !== "") content = content.slice(1, -1);
+        nodes.push({ kind: "code", text: content });
         index = close + fence;
         continue;
       }
@@ -692,13 +710,15 @@ function scanInline(text: string): InlineNode[] {
         char === "*" ? "star" : char === "~" ? "tilde" : "eq";
       if (family === "star" || run >= 2) {
         flush();
+        const flank = delimiterFlanking(index > 0 ? text[index - 1] : undefined, text[index + run]);
         nodes.push({
           kind: "delim",
           text: text.slice(index, index + run),
           family,
           length: run,
-          canOpen: isInlineBoundary(text[index + run]),
-          canClose: isInlineBoundary(index > 0 ? text[index - 1] : undefined),
+          canOpen: flank.open,
+          canClose: flank.close,
+          legacyClose: index > 0 && /\s/u.test(text[index - 1]) && (!isInlineBoundary(text[index + run]) || /[*~=]/u.test(text[index + run]) || text[index - 2] === "\\"),
         });
         index += run;
         continue;
@@ -740,9 +760,9 @@ function delimiterUse(opener: InlineNode, closer: InlineNode): number {
  * Pair the delimiter runs up and wrap the content between an opener and its
  * closer in the matching mark.
  *
- * The closer looks back for the nearest unmatched opener of the same family,
- * exactly like CommonMark's delimiter stack, so nested marks survive:
- * `**bold *italic***` is a bold run whose tail is also italic.
+ * The closer searches backwards for a compatible opener of the same family,
+ * applying the rule of three to stars. Nested marks survive, including
+ * `**bold *italic***`.
  */
 function matchInlineDelimiters(nodes: InlineNode[]): void {
   const openers: InlineNode[] = [];
@@ -750,12 +770,19 @@ function matchInlineDelimiters(nodes: InlineNode[]): void {
   while (node) {
     const following: InlineNode | undefined = node.next;
     if (node.kind === "delim") {
-      while (node.canClose && (node.length ?? 0) > 0) {
+      while ((node.canClose || node.legacyClose) && (node.length ?? 0) > 0) {
         // The nearest unmatched opener of the same family.
         const family = node.family;
         const opener = [...openers]
           .reverse()
-          .find((candidate) => candidate.family === family);
+          .find((candidate) => {
+            if (candidate.family !== family) return false;
+            if (family !== "star") return (candidate.length ?? 0) >= 2 && (node?.length ?? 0) >= 2;
+            const a = candidate.length ?? 0;
+            const b = node?.length ?? 0;
+            if (b === 4 && a === 2 && node?.canOpen) return true;
+            return !((candidate.canClose || node?.canOpen) && (a + b) % 3 === 0 && (a % 3 !== 0 || b % 3 !== 0));
+          });
         const use = opener ? delimiterUse(opener, node) : 0;
         if (
           !opener ||
@@ -764,6 +791,7 @@ function matchInlineDelimiters(nodes: InlineNode[]): void {
           use > (node.length ?? 0)
         ) {
           node.canClose = false;
+          node.legacyClose = false;
           break;
         }
         matchInlineDelimiter(opener, node, use, openers);
@@ -927,7 +955,11 @@ export function parseInline(text: string): MarkdownSpan[] {
 }
 
 /** Wrap content in a mark's canonical delimiters. */
-function wrapMark(mark: InlineMark, content: string): string {
+function wrapMark(mark: InlineMark, content: string, nested = false): string {
+  if (mark !== "code") {
+    content = content.replace(/^\s+/u, (spaces) => spaces.replace(/\s/gu, (space) => `\\${space}`));
+    if (nested) content = content.replace(/(?<!\\)\s+$/u, (spaces) => spaces.replace(/\s/gu, (space) => `\\${space}`));
+  }
   switch (mark) {
     case "bold":
       return `**${content}**`;
@@ -937,8 +969,12 @@ function wrapMark(mark: InlineMark, content: string): string {
       return `~~${content}~~`;
     case "highlight":
       return `==${content}==`;
-    case "code":
-      return `\`${content}\``;
+    case "code": {
+      const longest = Math.max(0, ...(content.match(/`+/gu) ?? []).map((run) => run.length));
+      const fence = "`".repeat(longest + 1);
+      const pad = content.startsWith("`") || content.endsWith("`") || (content.startsWith(" ") && content.endsWith(" ") && content.trim() !== "");
+      return `${fence}${pad ? " " : ""}${content}${pad ? " " : ""}${fence}`;
+    }
   }
 }
 
@@ -946,6 +982,7 @@ function wrapMark(mark: InlineMark, content: string): string {
 interface InlineItem {
   text: string;
   marks: InlineMark[];
+  link?: WikiLink;
 }
 
 /** The marks that cover every item of a run. */
@@ -994,12 +1031,16 @@ function splitInlineRuns(items: InlineItem[]): InlineItem[][] {
 }
 
 /** Serialize one item, wrapping it in its own marks. */
-function emitInlineItem(item: InlineItem): string {
-  if (item.marks.includes("code")) return `\`${item.text}\``;
+function emitInlineItem(item: InlineItem, depth = 0, escape = true): string {
+  if (item.marks.includes("code")) return wrapMark("code", item.text);
   const marks = orderMarks(item.marks);
-  let out = item.text;
+  let out = item.link
+    ? item.text
+    : escape
+      ? item.text.replace(/[\\*~=`]/gu, "\\$&")
+      : item.text;
   for (let index = marks.length - 1; index >= 0; index -= 1) {
-    out = wrapMark(marks[index], out);
+    out = wrapMark(marks[index], out, depth + index > 0);
   }
   return out;
 }
@@ -1013,22 +1054,22 @@ function sameInlineMarks(left: InlineItem, right: InlineItem): boolean {
 }
 
 /** Serialize a run of inline items, nesting the marks that cover all of it. */
-function emitInline(items: InlineItem[]): string {
+function emitInline(items: InlineItem[], depth = 0, escape = true): string {
   if (items.length === 0) return "";
-  if (items.length === 1) return emitInlineItem(items[0]);
+  if (items.length === 1) return emitInlineItem(items[0], depth, escape);
   // A code span is literal text: it never takes part in a nested run, so it
   // splits the run around it instead of being pulled into a mark.
   if (items.some((item) => item.marks.includes("code"))) {
-    return items.map(emitInlineItem).join("");
+    return items.map((item) => emitInlineItem(item, depth, escape)).join("");
   }
   const common = commonInlineMarks(items);
   if (common.length === 0) {
     const runs = splitInlineRuns(items);
     // A run that cannot be split further is written item by item.
     if (runs.length === 1 && runs[0].length === items.length) {
-      return items.map(emitInlineItem).join("");
+      return items.map((item) => emitInlineItem(item, depth, escape)).join("");
     }
-    return runs.map(emitInline).join("");
+    return runs.map((run) => emitInline(run, depth, escape)).join("");
   }
   const mark = common[0];
   const stripped = items.map((item) =>
@@ -1036,7 +1077,7 @@ function emitInline(items: InlineItem[]): string {
       ? item
       : { ...item, marks: item.marks.filter((other) => other !== mark) },
   );
-  return wrapMark(mark, emitInline(stripped));
+  return wrapMark(mark, emitInline(stripped, depth + 1, escape), depth > 0);
 }
 
 /**
@@ -1045,24 +1086,59 @@ function emitInline(items: InlineItem[]): string {
  * The output is **deterministic**: the marks that cover a whole run wrap it
  * in the canonical nesting order (ADR 0020), and a mark that covers only part
  * of a run nests inside the ones that cover all of it. So
- * `serializeInline(parseInline(x))` is byte-stable, and the same content
- * always yields the same bytes.
+ * A read-back check verifies the text, marks and output stability before
+ * choosing the documented fallback for ambiguous shapes.
  */
-export function serializeInline(spans: MarkdownSpan[]): string {
-  const items = spans.map((span) => ({
+function emitInlineSpans(spans: MarkdownSpan[], escape = true): string {
+  const items = spans.filter((span) => span.text.length > 0).map((span) => ({
     text: span.text,
     marks: orderMarks(span.marks),
+    link: span.link,
   }));
   // At the top level, two adjacent runs that carry the same marks stay two
   // runs: a note that already reads `**one****two**` keeps its bytes. Inside a
   // mark the runs are merged, so the nested bytes stay unambiguous.
   if (
     items.length > 1 &&
-    items.every((item) => sameInlineMarks(item, items[0]))
+    spans.every((span) => !span.link) &&
+    items.every((item) => sameInlineMarks(item, items[0])) &&
+    items.every((item) => item.text === item.text.trim())
   ) {
-    return items.map(emitInlineItem).join("");
+    return items.map((item) => emitInlineItem(item, 0, escape)).join("");
   }
-  return emitInline(items);
+  return emitInline(items, 0, escape);
+}
+
+/** Compare per-character marks so node and wikilink boundaries do not matter. */
+function inlineSignature(spans: MarkdownSpan[]): string {
+  return JSON.stringify(spans.flatMap((span) => {
+    const marks = span.marks.includes("code") ? ["code"] : orderMarks(span.marks);
+    return Array.from(span.text, (char) => [char, marks]);
+  }));
+}
+
+export function serializeInline(spans: MarkdownSpan[]): string {
+  // Adjacent editor nodes are not necessarily distinct Markdown delimiters.
+  const merged: MarkdownSpan[] = [];
+  for (const span of spans) pushInlineSpan(merged, { ...span, marks: orderMarks(span.marks) });
+  // The highest-precedence mark per segment, then the bare text: the two
+  // documented fallbacks for the shapes Markdown cannot express.
+  const reduced = spans.map((span) => ({ ...span, marks: orderMarks(span.marks).slice(0, 1) }));
+  const bare = spans.map((span) => ({ ...span, marks: [] }));
+
+  // The plain form comes first, so a note that already reads the way the
+  // grammar reads it keeps its exact bytes; the escaped form is the fallback
+  // for the text that would otherwise be read back as a delimiter.
+  for (const shape of [spans, merged, reduced, bare]) {
+    for (const escape of [false, true]) {
+      const candidate = emitInlineSpans(shape, escape);
+      const parsed = parseInline(candidate);
+      if (inlineSignature(parsed) !== inlineSignature(shape)) continue;
+      if (emitInlineSpans(parsed, escape) !== candidate) continue;
+      return candidate;
+    }
+  }
+  return emitInlineSpans(bare, true);
 }
 
 /** Flatten formatted spans back to their plain text (drops marks). */

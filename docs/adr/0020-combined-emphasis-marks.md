@@ -36,28 +36,33 @@ already fixed: `code`, then **bold**, **italic**, **strikethrough**,
 **highlight**. `code` is the exception: it is exclusive and wins over every
 emphasis mark, because a code span is literal text.
 
-**The grammar** follows CommonMark's delimiter rule. A run of `*` may open or
-close as bold (two characters) or as italic (one), and the characters it has
-left over are used by the next opener or closer that needs them — which is
-what makes `***both***` a run carrying two marks. A run may only open a span
-when the text after it is not whitespace, and may only close one when the text
-before it is not, so `* spaced *` stays literal text. `~~` and `==` always
-use two characters. Code spans and wikilinks stay atomic: their content is
-never re-interpreted.
+**The grammar** uses a delimiter stack with CommonMark's left- and
+right-flanking tests and rule of three for `*`. A closer searches backward for
+a compatible opener; it consumes two stars when both have at least two left,
+otherwise one. `~~` and `==` pair in twos. Unmatched characters remain text.
+Stout deliberately permits a closer after whitespace for existing notes such
+as `**hello **`, and splits the middle run in `**one****two**` so those two
+existing spans retain their bytes. Wikilinks and code contents are atomic.
 
-**The canonical serializer** (`core/markdown`'s `serializeInline`) writes a
-run the same way every time:
+**The serializer** nests marks covering a whole run around those covering a
+part. It verifies the output by reading it back and comparing text and marks
+character by character, as well as checking the resulting bytes are stable.
+Adjacent equal spans are first kept separate, then joined if their delimiters
+would be ambiguous. Other ambiguous shapes fall back to the highest-precedence
+mark on each span; if even that cannot be read back, formatting is dropped and
+the text is escaped. This deterministic fallback prevents punctuation from
+becoming note content when the requested overlap cannot be represented safely.
+It can also discard formatting for a representable shape the writer cannot yet
+encode; the read-back check is the boundary, not a claim of impossibility.
 
-- the marks that cover the **whole** run wrap it, outermost first;
-- a mark that covers only **part** of the run nests inside the ones that cover
-  all of it (`**a *b* c**` — bold over the whole run, italic over the middle);
-- two adjacent runs of the same format at the top level of a paragraph's
-  content stay two runs, so a note that already reads `**one****two**` keeps
-  its bytes; inside a mark they are merged, so the nested bytes stay
-  unambiguous.
-
-The output is deterministic: the same logical content always yields the same
-bytes, and `serializeInline(parseInline(x))` is byte-stable.
+A marked boundary space stays marked: Stout reads trailing whitespace inside
+legacy delimiters, and writes an escaped space at the start or at nested ending
+boundaries where necessary. This escaped-space convention is a Stout extension
+to CommonMark. Literal delimiter characters are escaped only when the plain
+text would otherwise be read back as a delimiter, so a note that already
+contains a `*` or an `=` keeps its exact bytes. Code uses a backtick
+fence one character longer than its longest internal backtick run, with a
+padding space on both sides when needed to distinguish fence and content.
 
 **The editor** follows: the emphasis marks no longer exclude each other
 (ProseMirror's `excludes` is dropped from the local strikethrough and
@@ -72,8 +77,7 @@ is always literal text.
 - A shortcut layered on top of another mark no longer drops a format: the
   combination is written out canonically.
 - Notes that use a single mark keep their exact bytes; no note is migrated or
-  rewritten. The only canonicalization is that two adjacent runs of the same
-  format *inside* another mark are merged into one run.
+  rewritten. Ambiguous formatting may be reduced by the verified fallback described above.
 - `core/markdown`'s inline grammar is now a delimiter matcher rather than a
   flat regular expression, and the editor bridge serializes a whole run at
   once instead of one text node at a time.

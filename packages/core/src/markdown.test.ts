@@ -559,3 +559,102 @@ it("preserves raw backslashes in table code spans and repeated backslash runs", 
   const markdown = "| Code | Path |\n| --- | --- |\n| `C:\\dir\\\\file` | a\\\\b |\n";
   expect(canonicalizeMarkdown(markdown)).toBe(markdown);
 });
+
+describe("inline round-trip regressions", () => {
+  const signature = (spans: { text: string; marks: InlineMark[] }[]): string =>
+    JSON.stringify(spans.flatMap(({ text, marks }) => Array.from(text, (char) => [char, [...marks].sort()])));
+
+  it("pins nested delimiter, whitespace, code, and wikilink readings", () => {
+    const cases: [string, { text: string; marks: InlineMark[] }[]][] = [
+      ["**bold *italic***", [{ text: "bold ", marks: ["bold"] }, { text: "italic", marks: ["bold", "italic"] }]],
+      ["**a*b***", [{ text: "a", marks: ["bold"] }, { text: "b", marks: ["bold", "italic"] }]],
+      ["*a **b** c*", [{ text: "a ", marks: ["italic"] }, { text: "b", marks: ["bold", "italic"] }, { text: " c", marks: ["italic"] }]],
+      ["**a **b** c**", [{ text: "a b c", marks: ["bold"] }]],
+      ["***both***", [{ text: "both", marks: ["bold", "italic"] }]],
+      ["**~~both~~**", [{ text: "both", marks: ["bold", "strikethrough"] }]],
+      ["~~==both==~~", [{ text: "both", marks: ["strikethrough", "highlight"] }]],
+      ["**hello **", [{ text: "hello ", marks: ["bold"] }]],
+      ["``a`b``", [{ text: "a`b", marks: ["code"] }]],
+      ["*[[x]] a*", [{ text: "[[x]] a", marks: ["italic"] }]],
+    ];
+    for (const [source, expected] of cases) {
+      const parsed = parseInline(source);
+      expect(signature(parsed), source).toBe(signature(expected));
+      const output = serializeInline(parsed);
+      expect(signature(parseInline(output)), source).toBe(signature(expected));
+      expect(serializeInline(parseInline(output)), source).toBe(output);
+    }
+    expect(serializeInline(parseInline("``a`b``"))).toBe("``a`b``");
+    expect(serializeInline(parseInline("*[[x]] a*"))).toBe("*[[x]] a*");
+  });
+
+  it("preserves existing single-mark bytes", () => {
+    for (const source of ["**bold**", "*italic*", "~~struck~~", "==high==", "a**b**c", "**one****two**", "**bold** and **bold**", "**hello **"]) {
+      expect(serializeInline(parseInline(source)), source).toBe(source);
+    }
+  });
+
+  it("keeps the bytes of plain text that merely contains delimiter characters", () => {
+    for (const source of ["2 * 3 = 6", "Text with * a literal asterisk.", "unmatched ** asterisk", "* spaced *", "a * b * c", "~~", "=="]) {
+      expect(serializeInline(parseInline(source)), source).toBe(source);
+    }
+  });
+
+  it("retains marks on nested ranges, including boundary spaces", () => {
+    for (const [outer, inner] of [["bold", "italic"], ["bold", "strikethrough"], ["strikethrough", "highlight"]] as InlineMark[][]) {
+      for (const texts of [["a", "b", "c"], ["a ", "b ", "c "], ["a", "b ", "c"]]) {
+        for (let start = 0; start < 3; start++) for (let end = start; end < 3; end++) {
+          const spans = texts.map((text, i) => ({ text, marks: i >= start && i <= end ? [outer, inner] : [outer] }));
+          const serialized = serializeInline(spans);
+          expect(signature(parseInline(serialized)), JSON.stringify(spans)).toBe(signature(spans));
+        }
+      }
+    }
+    for (const mark of ["bold", "italic", "strikethrough", "highlight"] as InlineMark[]) {
+      for (const text of [" hello ", "\ta\t", "\na\n", "\u00a0a\u00a0"]) {
+        const spans = [{ text, marks: [mark] }];
+        expect(signature(parseInline(serializeInline(spans)))).toBe(signature(spans));
+      }
+    }
+  });
+
+  it("uses a deterministic fallback when its preferred nesting cannot round-trip", () => {
+    const spans: { text: string; marks: InlineMark[] }[] = [
+      { text: "a", marks: ["bold", "strikethrough"] },
+      { text: "b", marks: ["italic"] },
+    ];
+    const output = serializeInline(spans);
+    expect(output).toBe("**a***b*");
+    expect(serializeInline(parseInline(output))).toBe(output);
+    expect(spansToPlainText(parseInline(output))).toBe("ab");
+  });
+
+  it("preserves text and reaches a fixed point for every generated structure", () => {
+    const marks: InlineMark[] = ["bold", "italic", "strikethrough", "highlight"];
+    const options = Array.from({ length: 16 }, (_, mask) => ["a", "ab", "ab "].map((text) => ({
+      text, marks: marks.filter((_, index) => (mask & (1 << index)) !== 0),
+    }))).flat();
+    const check = (spans: typeof options): void => {
+      const output = serializeInline(spans);
+      const parsed = parseInline(output);
+      if (spansToPlainText(parsed) !== spansToPlainText(spans) || serializeInline(parsed) !== output) {
+        throw new Error(`Round-trip failed: ${JSON.stringify({ spans, output, parsed })}`);
+      }
+      const nested = ([["bold", "italic"], ["bold", "strikethrough"], ["strikethrough", "highlight"]] as InlineMark[][]).some(([outer, inner]) => {
+        if (!spans.every((span) => span.marks.includes(outer) && span.marks.every((mark) => mark === outer || mark === inner))) return false;
+        const coverage = spans.map((span) => span.marks.includes(inner) ? "1" : "0").join("");
+        return /^0*1+0*$/u.test(coverage);
+      });
+      if (nested && signature(parsed) !== signature(spans)) {
+        throw new Error(`Nested marks lost: ${JSON.stringify({ spans, output, parsed })}`);
+      }
+    };
+    for (const a of options) {
+      check([a]);
+      for (const b of options) {
+        check([a, b]);
+        for (const c of options) check([a, b, c]);
+      }
+    }
+  }, 30000);
+});
