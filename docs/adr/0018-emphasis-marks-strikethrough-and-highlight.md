@@ -1,6 +1,6 @@
 # 18. Emphasis marks: strikethrough and highlight
 
-- Status: Accepted
+- Status: Accepted (the exclusivity rule is superseded by ADR 0020)
 - Date: 2026-12-28
 - Issue: #21 (Editor tooling — formatting toolbar, slice 2)
 
@@ -62,3 +62,10 @@ Underline and alignment stay out of this slice and remain tracked on #21:
   strikethrough, highlight — so the saved note stays canonical; combining
   marks in the canonical grammar (bold *and* italic, bold *and* strikethrough)
   is tracked as a follow-up on #21.
+
+## Superseded in part (2026-12-30)
+
+ADR 0020 supersedes the exclusivity rule above: the emphasis marks now combine,
+so a run may carry more than one of them and the canonical grammar nests them
+(`**bold *italic***`, `***both***`). The precedence order is kept, but as the
+canonical *nesting* order rather than a rule that drops a mark.

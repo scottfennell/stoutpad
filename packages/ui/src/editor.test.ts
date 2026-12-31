@@ -57,6 +57,18 @@ describe("markdownToTipTapDoc", () => {
     expect(marks).toEqual([["strikethrough"], [], ["highlight"]]);
   });
 
+  it("maps a combined run to a text node carrying both marks", () => {
+    const doc = markdownToTipTapDoc("**bold *italic***\n");
+    const paragraph = doc.content?.[0];
+    expect((paragraph?.content ?? []).map((node) => ({
+      text: node.text,
+      marks: (node.marks ?? []).map((mark) => mark.type),
+    }))).toEqual([
+      { text: "bold ", marks: ["bold"] },
+      { text: "italic", marks: ["bold", "italic"] },
+    ]);
+  });
+
   it("never produces empty text nodes (a paragraph with no text has no content)", () => {
     const doc = markdownToTipTapDoc("\n\n");
     expect(doc.content).toEqual([{ type: "paragraph" }]);
@@ -67,6 +79,33 @@ describe("tipTapDocToMarkdown round-trip", () => {
   it("round-trips strikethrough and highlight through the canonical Markdown", () => {
     const markdown = "~~gone~~ and ==kept==\n";
     expect(tipTapDocToMarkdown(markdownToTipTapDoc(markdown))).toBe(markdown);
+  });
+
+  it("round-trips combined emphasis marks through the canonical Markdown", () => {
+    for (const markdown of [
+      "**bold *italic***\n",
+      "***both***\n",
+      "**~~both~~**\n",
+      "~~==both==~~\n",
+      "**a *b* c**\n",
+    ]) {
+      expect(tipTapDocToMarkdown(markdownToTipTapDoc(markdown))).toBe(markdown);
+    }
+  });
+
+  it("serializes a node that carries two marks as one nested run", () => {
+    const doc: JSONContent = {
+      type: "doc",
+      content: [{
+        type: "paragraph",
+        content: [{
+          type: "text",
+          text: "both",
+          marks: [{ type: "bold" }, { type: "italic" }],
+        }],
+      }],
+    };
+    expect(tipTapDocToMarkdown(doc)).toBe("***both***\n");
   });
 
   it("serializes a parsed doc back to equivalent Markdown", () => {

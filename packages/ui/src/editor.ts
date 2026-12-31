@@ -23,6 +23,7 @@ import {
   parseInline,
   parseMarkdown,
   parseWikiLink,
+  serializeInline,
   serializeMarkdown,
   type InlineMark,
   type MarkdownBlock,
@@ -69,6 +70,15 @@ export type EditorComponent = (props: EditorProps) => ReactElement | null;
 
 /** Stout inline mark → ProseMirror/TipTap mark name. */
 const MARK_NAME: Record<InlineMark, string> = {
+  bold: "bold",
+  italic: "italic",
+  code: "code",
+  strikethrough: "strikethrough",
+  highlight: "highlight",
+};
+
+/** ProseMirror/TipTap mark name → Stout inline mark. */
+const MARK_FROM_NAME: Record<string, InlineMark> = {
   bold: "bold",
   italic: "italic",
   code: "code",
@@ -190,32 +200,36 @@ export function markdownToTipTapDoc(markdown: string): JSONContent {
 }
 
 /**
- * The canonical Markdown for a text node's marks.
+ * The inline spans of a ProseMirror content array.
  *
- * The canonical grammar carries at most one emphasis mark per run
- * (ADR 0018), so the marks are applied in a fixed precedence: `code` first
- * (a code span is literal text), then bold, italic, strikethrough and
- * highlight. The editor keeps the marks mutually exclusive, so a run with
- * several of them can only come from a keyboard shortcut layered on top of
- * another mark; the precedence decides which one survives the save.
+ * Every text node becomes one span carrying its marks; a node of another type
+ * contributes the spans of its content (a list item or a table cell holds a
+ * paragraph).
  */
-function textNodeToMarkdown(node: JSONContent): string {
-  const text = node.text ?? "";
-  const marks = new Set((node.marks ?? []).map((mark) => mark.type));
-  if (marks.has("code")) return `\`${text}\``;
-  if (marks.has("bold")) return `**${text}**`;
-  if (marks.has("italic")) return `*${text}*`;
-  if (marks.has("strikethrough")) return `~~${text}~~`;
-  if (marks.has("highlight")) return `==${text}==`;
-  return text;
+function inlineSpans(content: JSONContent[] | undefined): MarkdownSpan[] {
+  const spans: MarkdownSpan[] = [];
+  for (const node of content ?? []) {
+    if (node.type === "text") {
+      const marks = (node.marks ?? [])
+        .map((mark) => MARK_FROM_NAME[mark.type])
+        .filter((mark): mark is InlineMark => mark !== undefined);
+      spans.push({ text: node.text ?? "", marks: [...new Set(marks)] });
+      continue;
+    }
+    spans.push(...inlineSpans(node.content));
+  }
+  return spans;
 }
 
+/**
+ * The canonical Markdown of a run of inline content.
+ *
+ * The marks of a run may combine (ADR 0020), so the whole run is serialized at
+ * once: the canonical serializer nests the marks that cover all of it and the
+ * ones that cover only part of it.
+ */
 function inlineText(content: JSONContent[] | undefined): string {
-  return (content ?? [])
-    .map((node) =>
-      node.type === "text" ? textNodeToMarkdown(node) : inlineText(node.content),
-    )
-    .join("");
+  return serializeInline(inlineSpans(content));
 }
 
 function firstParagraphText(item: JSONContent): string {

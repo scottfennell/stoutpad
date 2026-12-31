@@ -11,7 +11,9 @@
  * grammar Stout's editor renders today — headings, paragraphs, fenced code
  * blocks, bullet lists, GFM pipe tables, and task lists (checkboxes) — plus a minimal
  * inline grammar (`**bold**`, `*italic*`, `` `code` ``, `~~strikethrough~~`,
- * `==highlight==`, and `[[wikilinks]]`).
+ * `==highlight==`, and `[[wikilinks]]`). The emphasis marks combine: the
+ * grammar nests them (`**bold *italic***`) and `serializeInline` writes the
+ * canonical form back out.
  * Nested lists are flattened to a single level and other constructs degrade to
  * paragraphs; richer grammar lands in later slices.
  */
@@ -22,10 +24,14 @@ export type HeadingLevel = 1 | 2 | 3 | 4 | 5 | 6;
 /**
  * An inline formatting mark applied to a run of text.
  *
- * The emphasis marks (`bold`, `italic`, `strikethrough`, `highlight`) are
- * mutually exclusive in the canonical grammar: a run carries at most one of
- * them, and `code` wins over all of them (a code span is literal text).
- * See `docs/adr/0018-emphasis-marks-strikethrough-and-highlight.md`.
+ * The emphasis marks (`bold`, `italic`, `strikethrough`, `highlight`) **combine**:
+ * a run may carry more than one of them, and the canonical serializer writes
+ * the combination back out (`**bold *italic***`, `***both***`). `code` is the
+ * exception — it is exclusive and wins over all of them, because a code span
+ * is literal text.
+ *
+ * See `docs/adr/0018-emphasis-marks-strikethrough-and-highlight.md` and
+ * `docs/adr/0020-combined-emphasis-marks.md`.
  */
 export type InlineMark =
   | "bold"
@@ -502,13 +508,6 @@ function isFrontmatterEmpty(frontmatter: Frontmatter): boolean {
   );
 }
 
-// A `[[wikilink]]` is matched first and atomically, so its inner text is never
-// re-interpreted as bold/italic/code. Group map: 1 `[[`, 2 link inner, 3 code
-// fence (backref `\3`), 4 code text, 5 `**`, 6 bold text, 7 `*`, 8 italic text,
-// 9 `~~`, 10 strikethrough text, 11 `==`, 12 highlight text.
-const INLINE =
-  /(\[\[)([^\]\n]+?)\]\]|(`+)([^`]+?)\3|(\*\*)([^*]+?)\*\*|(\*)([^*]+?)\*|(~~)([^~]+?)~~|(==)([^=]+?)==/su;
-
 /** Pattern matching a single `[[wikilink]]`; group 1 is the inner `target|alias`. */
 const WIKILINK = /\[\[([^\]\n]+?)\]\]/gu;
 
@@ -524,6 +523,7 @@ export function parseWikiLink(inner: string): WikiLink | null {
   const alias = pipe === -1 ? "" : inner.slice(pipe + 1).trim();
   return alias ? { target, alias } : { target };
 }
+
 
 /**
  * Extract every `[[wikilink]]` from a note's Markdown, in document order.
@@ -553,65 +553,592 @@ export function extractWikiLinks(markdown: string): WikiLink[] {
 }
 
 /**
- * Resolve a run of inline Markdown into formatted {@link MarkdownSpan spans}.
+ * The canonical nesting order of the inline marks, outermost first.
  *
- * Supports `**bold**`, `*italic*`, `` `code` ``, `~~strikethrough~~`,
- * `==highlight==`, and `[[wikilinks]]`; marks are not nested or combined. A
- * wikilink span keeps the literal `[[…]]` as its `text` (so it serializes back
- * unchanged) and carries the parsed {@link WikiLink} in `link`. Always returns at least one span (possibly empty) so callers can map
- * directly to editor text nodes.
+ * `code` is exclusive — a code span is literal text, so it wins over every
+ * emphasis mark and never nests with one. The emphasis marks nest in the
+ * order ADR 0018 fixed for their precedence (bold, italic, strikethrough,
+ * highlight), so the same logical content always yields the same canonical
+ * bytes. See ADR 0020.
  */
-export function parseInline(text: string): MarkdownSpan[] {
-  const spans: MarkdownSpan[] = [];
-  let plain = "";
-  let rest = text;
+const MARK_ORDER: readonly InlineMark[] = [
+  "code",
+  "bold",
+  "italic",
+  "strikethrough",
+  "highlight",
+];
 
-  const pushPlain = (): void => {
+/** The delimiter families of the inline grammar. */
+type DelimiterFamily = "star" | "tilde" | "eq";
+
+/**
+ * A node of the inline scan: literal text, an atomic span (a code span or a
+ * wikilink), a delimiter run, or a marked run.
+ */
+interface InlineNode {
+  kind: "text" | "code" | "link" | "delim" | "mark";
+  /** Literal text, or the *remaining* characters of a delimiter run. */
+  text: string;
+  /** The parsed wikilink (link nodes). */
+  link?: WikiLink;
+  /** The delimiter family (delimiter nodes). */
+  family?: DelimiterFamily;
+  /** The remaining characters of the run (delimiter nodes). */
+  length?: number;
+  /** Whether the run may open a span (delimiter nodes). */
+  canOpen?: boolean;
+  /** Whether the run may close a span (delimiter nodes). */
+  canClose?: boolean;
+  legacyClose?: boolean;
+  /** The mark a marked node applies. */
+  mark?: InlineMark;
+  /** The content of a marked node. */
+  children?: InlineNode[];
+  /** The previous sibling in the inline scan. */
+  prev?: InlineNode;
+  /** The next sibling in the inline scan. */
+  next?: InlineNode;
+}
+
+/** The length of the run of `char` starting at `from`. */
+function runLength(text: string, from: number, char: string): number {
+  let length = 0;
+  while (from + length < text.length && text[from + length] === char) length += 1;
+  return length;
+}
+
+/** The offset of the code fence that closes a code span, or -1. */
+function findCodeFence(text: string, from: number, fence: number): number {
+  let index = from;
+  while (index < text.length) {
+    if (text[index] !== "`") {
+      index += 1;
+      continue;
+    }
+    const run = runLength(text, index, "`");
+    if (run === fence) return index;
+    index += run;
+  }
+  return -1;
+}
+
+/**
+ * Whether a character may sit directly next to a delimiter run.
+ *
+ * Non-whitespace is needed at a delimiter boundary, apart from the legacy
+ * trailing-space exception handled separately during the scan.
+ */
+function isInlineBoundary(char: string | undefined): boolean {
+  return char !== undefined && !/\s/u.test(char);
+}
+
+/** CommonMark left- and right-flanking tests for a delimiter run. */
+function delimiterFlanking(before: string | undefined, after: string | undefined): { open: boolean; close: boolean } {
+  const whitespace = (char: string | undefined): boolean => char === undefined || /\s/u.test(char);
+  const punctuation = (char: string | undefined): boolean => char !== undefined && /[\p{P}\p{S}]/u.test(char);
+  return {
+    open: !whitespace(after) && (!punctuation(after) || whitespace(before) || punctuation(before)),
+    close: !whitespace(before) && (!punctuation(before) || whitespace(after) || punctuation(after)),
+  };
+}
+
+/**
+ * Split inline text into literal runs, atomic spans and delimiter runs.
+ *
+ * The scan is flat on purpose: a code span and a wikilink are atomic (their
+ * content is never re-interpreted), and every other special run becomes a
+ * delimiter node the matcher pairs up.
+ */
+function scanInline(text: string): InlineNode[] {
+  const nodes: InlineNode[] = [];
+  let plain = "";
+  let index = 0;
+
+  const flush = (): void => {
     if (plain.length > 0) {
-      spans.push({ text: plain, marks: [] });
+      nodes.push({ kind: "text", text: plain });
       plain = "";
     }
   };
 
-  while (rest.length > 0) {
-    const match = INLINE.exec(rest);
-    if (!match) {
-      plain += rest;
-      break;
-    }
-    plain += rest.slice(0, match.index);
-    if (match[1] !== undefined) {
-      const link = parseWikiLink(match[2]);
-      if (link) {
-        pushPlain();
-        // Keep the literal `[[…]]` so it round-trips; carry the parsed link.
-        spans.push({ text: match[0], marks: [], link });
-      } else {
-        // Empty-target `[[ ]]` isn't a link; treat it as plain text.
-        plain += match[0];
-      }
-    } else if (match[3] !== undefined) {
-      pushPlain();
-      spans.push({ text: match[4], marks: ["code"] });
-    } else if (match[5] !== undefined) {
-      pushPlain();
-      spans.push({ text: match[6], marks: ["bold"] });
-    } else if (match[7] !== undefined) {
-      pushPlain();
-      spans.push({ text: match[8], marks: ["italic"] });
-    } else if (match[9] !== undefined) {
-      pushPlain();
-      spans.push({ text: match[10], marks: ["strikethrough"] });
-    } else {
-      pushPlain();
-      spans.push({ text: match[12], marks: ["highlight"] });
-    }
-    rest = rest.slice(match.index + match[0].length);
-  }
-  pushPlain();
+  while (index < text.length) {
+    const char = text[index];
 
+    if (char === "\\" && index + 1 < text.length && /[\\*~=`\s]/u.test(text[index + 1])) {
+      plain += text[index + 1];
+      index += 2;
+      continue;
+    }
+
+    // A code span: literal text, never re-interpreted.
+    if (char === "`") {
+      const fence = runLength(text, index, "`");
+      const close = findCodeFence(text, index + fence, fence);
+      if (close !== -1 && close > index + fence) {
+        flush();
+        let content = text.slice(index + fence, close).replace(/\n/gu, " ");
+        if (content.startsWith(" ") && content.endsWith(" ") && content.trim() !== "") content = content.slice(1, -1);
+        nodes.push({ kind: "code", text: content });
+        index = close + fence;
+        continue;
+      }
+      plain += char;
+      index += 1;
+      continue;
+    }
+
+    // A wikilink: atomic, so its inner text is never re-interpreted.
+    if (char === "[" && text.startsWith("[[", index)) {
+      const close = text.indexOf("]]", index + 2);
+      const link = close === -1 ? null : parseWikiLink(text.slice(index + 2, close));
+      if (link) {
+        flush();
+        nodes.push({ kind: "link", text: text.slice(index, close + 2), link });
+        index = close + 2;
+        continue;
+      }
+      plain += char;
+      index += 1;
+      continue;
+    }
+
+    // A delimiter run: `*` (bold/italic), `~~` (strikethrough), `==` (highlight).
+    if (char === "*" || char === "~" || char === "=") {
+      const run = runLength(text, index, char);
+      const family: DelimiterFamily =
+        char === "*" ? "star" : char === "~" ? "tilde" : "eq";
+      if (family === "star" || run >= 2) {
+        flush();
+        const flank = delimiterFlanking(index > 0 ? text[index - 1] : undefined, text[index + run]);
+        nodes.push({
+          kind: "delim",
+          text: text.slice(index, index + run),
+          family,
+          length: run,
+          canOpen: flank.open,
+          canClose: flank.close,
+          legacyClose: index > 0 && /\s/u.test(text[index - 1]) && (!isInlineBoundary(text[index + run]) || /[*~=]/u.test(text[index + run]) || text[index - 2] === "\\"),
+        });
+        index += run;
+        continue;
+      }
+      plain += char;
+      index += 1;
+      continue;
+    }
+
+    plain += char;
+    index += 1;
+  }
+  flush();
+  return nodes;
+}
+
+/** Link a flat node list into a doubly linked list. */
+function linkInlineNodes(nodes: InlineNode[]): InlineNode[] {
+  for (let index = 0; index < nodes.length; index += 1) {
+    nodes[index].prev = index > 0 ? nodes[index - 1] : undefined;
+    nodes[index].next = index < nodes.length - 1 ? nodes[index + 1] : undefined;
+  }
+  return nodes;
+}
+
+/**
+ * How many characters of a run a match consumes.
+ *
+ * A run of `*` can open or close as bold (two characters) or as italic (one);
+ * the rule follows CommonMark and lets a single run carry both, which is what
+ * makes `***both***` a run with two marks. `~~` and `==` always use two.
+ */
+function delimiterUse(opener: InlineNode, closer: InlineNode): number {
+  if (opener.family !== "star") return 2;
+  return (opener.length ?? 0) >= 2 && (closer.length ?? 0) >= 2 ? 2 : 1;
+}
+
+/**
+ * Pair the delimiter runs up and wrap the content between an opener and its
+ * closer in the matching mark.
+ *
+ * The closer searches backwards for a compatible opener of the same family,
+ * applying the rule of three to stars. Nested marks survive, including
+ * `**bold *italic***`.
+ */
+function matchInlineDelimiters(nodes: InlineNode[]): void {
+  const openers: InlineNode[] = [];
+  let node: InlineNode | undefined = nodes[0];
+  while (node) {
+    const following: InlineNode | undefined = node.next;
+    if (node.kind === "delim") {
+      while ((node.canClose || node.legacyClose) && (node.length ?? 0) > 0) {
+        // The nearest unmatched opener of the same family.
+        const family = node.family;
+        const opener = [...openers]
+          .reverse()
+          .find((candidate) => {
+            if (candidate.family !== family) return false;
+            if (family !== "star") return (candidate.length ?? 0) >= 2 && (node?.length ?? 0) >= 2;
+            const a = candidate.length ?? 0;
+            const b = node?.length ?? 0;
+            if (b === 4 && a === 2 && node?.canOpen) return true;
+            return !((candidate.canClose || node?.canOpen) && (a + b) % 3 === 0 && (a % 3 !== 0 || b % 3 !== 0));
+          });
+        const use = opener ? delimiterUse(opener, node) : 0;
+        if (
+          !opener ||
+          use === 0 ||
+          use > (opener.length ?? 0) ||
+          use > (node.length ?? 0)
+        ) {
+          node.canClose = false;
+          node.legacyClose = false;
+          break;
+        }
+        matchInlineDelimiter(opener, node, use, openers);
+      }
+      if (node.canOpen && (node.length ?? 0) > 0) openers.push(node);
+    }
+    node = following;
+  }
+}
+
+/** Wrap the content between an opener and a closer in the matching mark. */
+function matchInlineDelimiter(
+  opener: InlineNode,
+  closer: InlineNode,
+  use: number,
+  openers: InlineNode[],
+): void {
+  // The content between the opener and the closer.
+  const children: InlineNode[] = [];
+  let cursor = opener.next;
+  while (cursor && cursor !== closer) {
+    children.push(cursor);
+    cursor = cursor.next;
+  }
+
+  // The opener spends the characters on its right, the closer the ones on its
+  // left; whatever is left over stays literal text beside the content.
+  const openerLeft = (opener.length ?? 0) - use;
+  opener.text = opener.text.slice(0, openerLeft);
+  opener.length = openerLeft;
+  closer.text = closer.text.slice(use);
+  closer.length = (closer.length ?? 0) - use;
+
+  // Delimiters inside the matched range are consumed as literal text.
+  for (const child of children) {
+    const at = openers.indexOf(child);
+    if (at !== -1) openers.splice(at, 1);
+  }
+
+  const mark: InlineMark =
+    opener.family === "star"
+      ? use === 2
+        ? "bold"
+        : "italic"
+      : opener.family === "tilde"
+        ? "strikethrough"
+        : "highlight";
+  const marked: InlineNode = { kind: "mark", text: "", mark, children };
+
+  // Unlink the children and splice the marked run in their place.
+  for (const child of children) {
+    child.prev = undefined;
+    child.next = undefined;
+  }
+  marked.prev = opener;
+  marked.next = closer;
+  opener.next = marked;
+  closer.prev = marked;
+
+  // An opener that is used up can no longer close anything.
+  if ((opener.length ?? 0) <= 0) {
+    const at = openers.indexOf(opener);
+    if (at !== -1) openers.splice(at, 1);
+  }
+}
+
+/** Order a run's marks canonically. */
+function orderMarks(marks: InlineMark[]): InlineMark[] {
+  return MARK_ORDER.filter((mark) => marks.includes(mark));
+}
+
+/**
+ * Merge a span into the previous one when both carry the same marks.
+ *
+ * Adjacent literal runs — and the delimiter runs that never found a partner —
+ * are one run of text as far as the reader is concerned, so they stay a single
+ * span.
+ */
+function pushInlineSpan(spans: MarkdownSpan[], span: MarkdownSpan): void {
+  const previous = spans[spans.length - 1];
+  if (
+    previous &&
+    !previous.link &&
+    !span.link &&
+    previous.marks.length === span.marks.length &&
+    previous.marks.every((mark, index) => mark === span.marks[index])
+  ) {
+    previous.text += span.text;
+    return;
+  }
+  spans.push(span);
+}
+
+/** Flatten the matched inline nodes into flat spans carrying every mark. */
+function inlineNodesToSpans(
+  nodes: InlineNode[],
+  marks: InlineMark[] = [],
+): MarkdownSpan[] {
+  const spans: MarkdownSpan[] = [];
+  for (const node of nodes) {
+    if (node.kind === "mark") {
+      spans.push(
+        ...inlineNodesToSpans(node.children ?? [], [
+          ...marks,
+          node.mark as InlineMark,
+        ]),
+      );
+      continue;
+    }
+    if (node.kind === "code") {
+      pushInlineSpan(spans, {
+        text: node.text,
+        marks: orderMarks([...marks, "code"]),
+      });
+      continue;
+    }
+    if (node.kind === "link") {
+      pushInlineSpan(spans, {
+        text: node.text,
+        marks: orderMarks(marks),
+        link: node.link,
+      });
+      continue;
+    }
+    // Literal text, and any delimiter run that never found its partner.
+    if (node.text.length > 0) {
+      pushInlineSpan(spans, { text: node.text, marks: orderMarks(marks) });
+    }
+  }
+  return spans;
+}
+
+/** The linked inline scan, in document order. */
+function linkedInlineNodes(head: InlineNode | undefined): InlineNode[] {
+  const nodes: InlineNode[] = [];
+  let node = head;
+  while (node) {
+    nodes.push(node);
+    node = node.next;
+  }
+  return nodes;
+}
+
+/**
+ * Resolve a run of inline Markdown into formatted {@link MarkdownSpan spans}.
+ *
+ * Supports `**bold**`, `*italic*`, ``` `code` ```, `~~strikethrough~~`,
+ * `==highlight==`, and `[[wikilinks]]`. The emphasis marks **combine**: a
+ * run may carry more than one of them, and `**bold *italic***` is a bold run
+ * whose tail is also italic. A wikilink span keeps the literal `[[…]]` as
+ * its `text` (so it serializes back unchanged) and carries the parsed
+ * {@link WikiLink} in `link`. Always returns at least one span (possibly
+ * empty) so callers can map directly to editor text nodes.
+ */
+export function parseInline(text: string): MarkdownSpan[] {
+  const nodes = linkInlineNodes(scanInline(text));
+  matchInlineDelimiters(nodes);
+  const spans = inlineNodesToSpans(linkedInlineNodes(nodes[0]));
   if (spans.length === 0) spans.push({ text: "", marks: [] });
   return spans;
+}
+
+/** Wrap content in a mark's canonical delimiters. */
+function wrapMark(mark: InlineMark, content: string, nested = false): string {
+  if (mark !== "code") {
+    content = content.replace(/^\s+/u, (spaces) => spaces.replace(/\s/gu, (space) => `\\${space}`));
+    if (nested) content = content.replace(/(?<!\\)\s+$/u, (spaces) => spaces.replace(/\s/gu, (space) => `\\${space}`));
+  }
+  switch (mark) {
+    case "bold":
+      return `**${content}**`;
+    case "italic":
+      return `*${content}*`;
+    case "strikethrough":
+      return `~~${content}~~`;
+    case "highlight":
+      return `==${content}==`;
+    case "code": {
+      const longest = Math.max(0, ...(content.match(/`+/gu) ?? []).map((run) => run.length));
+      const fence = "`".repeat(longest + 1);
+      const pad = content.startsWith("`") || content.endsWith("`") || (content.startsWith(" ") && content.endsWith(" ") && content.trim() !== "");
+      return `${fence}${pad ? " " : ""}${content}${pad ? " " : ""}${fence}`;
+    }
+  }
+}
+
+/** A run of inline text with the marks that cover it. */
+interface InlineItem {
+  text: string;
+  marks: InlineMark[];
+  link?: WikiLink;
+}
+
+/** The marks that cover every item of a run. */
+function commonInlineMarks(items: InlineItem[]): InlineMark[] {
+  const candidates = items.filter((item) => !item.marks.includes("code"));
+  if (candidates.length === 0) return [];
+  let common = candidates[0].marks.filter((mark) => mark !== "code");
+  for (const item of candidates.slice(1)) {
+    common = common.filter((mark) => item.marks.includes(mark));
+  }
+  return orderMarks(common);
+}
+
+/**
+ * Split a run of items into the maximal runs a single mark covers.
+ *
+ * A mark that covers only part of a run nests inside the marks that cover all
+ * of it, so the run is cut where the coverage changes. The longest coverage
+ * wins; ties go to the canonical mark order.
+ */
+function splitInlineRuns(items: InlineItem[]): InlineItem[][] {
+  const runs: InlineItem[][] = [];
+  let index = 0;
+  while (index < items.length) {
+    let length = 0;
+    for (const mark of MARK_ORDER) {
+      if (mark === "code" || !items[index].marks.includes(mark)) continue;
+      let covered = 0;
+      while (
+        index + covered < items.length &&
+        items[index + covered].marks.includes(mark)
+      ) {
+        covered += 1;
+      }
+      if (covered > length) length = covered;
+    }
+    if (length === 0) {
+      runs.push([items[index]]);
+      index += 1;
+      continue;
+    }
+    runs.push(items.slice(index, index + length));
+    index += length;
+  }
+  return runs;
+}
+
+/** Serialize one item, wrapping it in its own marks. */
+function emitInlineItem(item: InlineItem, depth = 0, escape = true): string {
+  if (item.marks.includes("code")) return wrapMark("code", item.text);
+  const marks = orderMarks(item.marks);
+  let out = item.link
+    ? item.text
+    : escape
+      ? item.text.replace(/[\\*~=`]/gu, "\\$&")
+      : item.text;
+  for (let index = marks.length - 1; index >= 0; index -= 1) {
+    out = wrapMark(marks[index], out, depth + index > 0);
+  }
+  return out;
+}
+
+/** Whether two items carry exactly the same marks. */
+function sameInlineMarks(left: InlineItem, right: InlineItem): boolean {
+  return (
+    left.marks.length === right.marks.length &&
+    left.marks.every((mark, index) => mark === right.marks[index])
+  );
+}
+
+/** Serialize a run of inline items, nesting the marks that cover all of it. */
+function emitInline(items: InlineItem[], depth = 0, escape = true): string {
+  if (items.length === 0) return "";
+  if (items.length === 1) return emitInlineItem(items[0], depth, escape);
+  // A code span is literal text: it never takes part in a nested run, so it
+  // splits the run around it instead of being pulled into a mark.
+  if (items.some((item) => item.marks.includes("code"))) {
+    return items.map((item) => emitInlineItem(item, depth, escape)).join("");
+  }
+  const common = commonInlineMarks(items);
+  if (common.length === 0) {
+    const runs = splitInlineRuns(items);
+    // A run that cannot be split further is written item by item.
+    if (runs.length === 1 && runs[0].length === items.length) {
+      return items.map((item) => emitInlineItem(item, depth, escape)).join("");
+    }
+    return runs.map((run) => emitInline(run, depth, escape)).join("");
+  }
+  const mark = common[0];
+  const stripped = items.map((item) =>
+    item.marks.includes("code")
+      ? item
+      : { ...item, marks: item.marks.filter((other) => other !== mark) },
+  );
+  return wrapMark(mark, emitInline(stripped, depth + 1, escape), depth > 0);
+}
+
+/**
+ * Serialize inline spans back to canonical Markdown.
+ *
+ * The output is **deterministic**: the marks that cover a whole run wrap it
+ * in the canonical nesting order (ADR 0020), and a mark that covers only part
+ * of a run nests inside the ones that cover all of it. So
+ * A read-back check verifies the text, marks and output stability before
+ * choosing the documented fallback for ambiguous shapes.
+ */
+function emitInlineSpans(spans: MarkdownSpan[], escape = true): string {
+  const items = spans.filter((span) => span.text.length > 0).map((span) => ({
+    text: span.text,
+    marks: orderMarks(span.marks),
+    link: span.link,
+  }));
+  // At the top level, two adjacent runs that carry the same marks stay two
+  // runs: a note that already reads `**one****two**` keeps its bytes. Inside a
+  // mark the runs are merged, so the nested bytes stay unambiguous.
+  if (
+    items.length > 1 &&
+    spans.every((span) => !span.link) &&
+    items.every((item) => sameInlineMarks(item, items[0])) &&
+    items.every((item) => item.text === item.text.trim())
+  ) {
+    return items.map((item) => emitInlineItem(item, 0, escape)).join("");
+  }
+  return emitInline(items, 0, escape);
+}
+
+/** Compare per-character marks so node and wikilink boundaries do not matter. */
+function inlineSignature(spans: MarkdownSpan[]): string {
+  return JSON.stringify(spans.flatMap((span) => {
+    const marks = span.marks.includes("code") ? ["code"] : orderMarks(span.marks);
+    return Array.from(span.text, (char) => [char, marks]);
+  }));
+}
+
+export function serializeInline(spans: MarkdownSpan[]): string {
+  // Adjacent editor nodes are not necessarily distinct Markdown delimiters.
+  const merged: MarkdownSpan[] = [];
+  for (const span of spans) pushInlineSpan(merged, { ...span, marks: orderMarks(span.marks) });
+  // The highest-precedence mark per segment, then the bare text: the two
+  // documented fallbacks for the shapes Markdown cannot express.
+  const reduced = spans.map((span) => ({ ...span, marks: orderMarks(span.marks).slice(0, 1) }));
+  const bare = spans.map((span) => ({ ...span, marks: [] }));
+
+  // The plain form comes first, so a note that already reads the way the
+  // grammar reads it keeps its exact bytes; the escaped form is the fallback
+  // for the text that would otherwise be read back as a delimiter.
+  for (const shape of [spans, merged, reduced, bare]) {
+    for (const escape of [false, true]) {
+      const candidate = emitInlineSpans(shape, escape);
+      const parsed = parseInline(candidate);
+      if (inlineSignature(parsed) !== inlineSignature(shape)) continue;
+      if (emitInlineSpans(parsed, escape) !== candidate) continue;
+      return candidate;
+    }
+  }
+  return emitInlineSpans(bare, true);
 }
 
 /** Flatten formatted spans back to their plain text (drops marks). */

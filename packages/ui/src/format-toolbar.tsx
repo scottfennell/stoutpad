@@ -14,8 +14,8 @@ export interface FormatCommand { id: FormatCommandId; label: string; hint: strin
 /**
  * The editor state the toolbar renders its active states from.
  *
- * The emphasis marks are mutually exclusive (ADR 0018), so at most one of
- * them is active for a selection; the block type is reported separately.
+ * The emphasis marks combine (ADR 0020), so more than one of them can be
+ * active for a selection; the block type is reported separately.
  */
 export interface FormatState {
   bold: boolean;

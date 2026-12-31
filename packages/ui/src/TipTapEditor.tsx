@@ -321,22 +321,20 @@ export function TipTapEditor({
     if (!editor) return;
     const saved = editor.state.selection;
     switch (id) {
-      // The emphasis marks are mutually exclusive (ADR 0018): applying one
-      // clears the others on the selection, so a format is never silently
-      // dropped on save. The last mark the reader asked for wins.
+      // The emphasis marks combine (ADR 0020): applying one keeps the others
+      // on the selection, and the canonical grammar writes the combination
+      // back out, so no format the reader asked for is silently dropped.
       case "bold":
-        editor.chain().focus().unsetMark("strikethrough").unsetMark("highlight").toggleBold().run();
+        editor.chain().focus().toggleBold().run();
         break;
       case "italic":
-        editor.chain().focus().unsetMark("strikethrough").unsetMark("highlight").toggleItalic().run();
+        editor.chain().focus().toggleItalic().run();
         break;
       case "strikethrough":
-        editor.chain().focus().unsetMark("bold").unsetMark("italic").unsetMark("highlight")
-          .toggleMark("strikethrough").run();
+        editor.chain().focus().toggleMark("strikethrough").run();
         break;
       case "highlight":
-        editor.chain().focus().unsetMark("bold").unsetMark("italic").unsetMark("strikethrough")
-          .toggleMark("highlight").run();
+        editor.chain().focus().toggleMark("highlight").run();
         break;
       case "heading1": editor.chain().focus().toggleHeading({ level: 1 }).run(); break;
       case "heading2": editor.chain().focus().toggleHeading({ level: 2 }).run(); break;
