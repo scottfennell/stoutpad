@@ -260,7 +260,9 @@ Node out of core.
 ### Formatting toolbar
 
 The contextual **editor seam** affordance shown for selected text: bold, italic,
-paragraph and H1–H3 use the existing **canonical Markdown** grammar. Active
+strikethrough, highlight, underline (`++text++`), paragraph and H1–H3 use the
+**canonical Markdown** grammar. The emphasis marks combine (ADRs 0020 and 0021);
+code remains exclusive. Active
 formats are indicated, and Alt+F10 reaches the toolbar (ADR 0016).
 
 ### Wikilink
