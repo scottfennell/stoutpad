@@ -1,15 +1,15 @@
 /**
- * The two emphasis marks issue #21 asked for beyond bold and italic: GFM
+ * Additional emphasis marks: GFM
  * **strikethrough** (`~~struck text~~`) and Stout's **highlight** extension
- * (`==highlighted text==`).
+ * (`==highlighted text==`) and underline (`++underlined text++`).
  *
  * They are local TipTap marks rather than new dependencies: the editor only
  * needs a tag to render and a parser rule for pasted HTML. The canonical
- * Markdown representation lives in `core/markdown` (`~~…~~`, `==…==`); this
- * module only teaches the editor about the two new formats.
+ * Markdown representation lives in `core/markdown` (`~~…~~`, `==…==`, `++…++`); this
+ * module only teaches the editor about these formats.
  *
  * **Combination.** The emphasis marks combine (ADR 0020): a run of text may
- * carry more than one of them, so neither mark excludes the others. The
+ * carry more than one of them, so these marks do not exclude the others. The
  * canonical grammar writes the combination back out (`**~~both~~**`), so no
  * format is silently dropped on save. `code` still excludes every other mark
  * — a code span is literal text, so code always wins.
@@ -36,5 +36,16 @@ export const Highlight = Mark.create({
   },
   renderHTML({ HTMLAttributes }) {
     return ["mark", mergeAttributes(HTMLAttributes), 0];
+  },
+});
+
+/** Stout's underline extension: `++underlined text++`. */
+export const Underline = Mark.create({
+  name: "underline",
+  parseHTML() {
+    return [{ tag: "u" }, { tag: "ins" }];
+  },
+  renderHTML({ HTMLAttributes }) {
+    return ["u", mergeAttributes(HTMLAttributes), 0];
   },
 });

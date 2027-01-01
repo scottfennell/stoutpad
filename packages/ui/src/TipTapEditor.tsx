@@ -46,7 +46,7 @@ import {
 import { NodeSelection, TextSelection } from "@tiptap/pm/state";
 import { ImageControls } from "./image-controls.js";
 import { FormatToolbar, formatCommands, type FormatCommandId } from "./format-toolbar.js";
-import { Highlight, Strikethrough } from "./emphasis-marks.js";
+import { Highlight, Strikethrough, Underline } from "./emphasis-marks.js";
 import { tableExtensions } from "./table-extensions.js";
 
 const lowlight = createLowlight(common);
@@ -54,13 +54,14 @@ lowlight.register({ mermaid: mermaidGrammar });
 lowlight.registerAlias({ mermaid: ["mmd", "mindmap"] });
 
 const BASE_EXTENSIONS = [
-  StarterKit.configure({ codeBlock: false }),
+  StarterKit.configure({ codeBlock: false, underline: false }),
   TaskList,
   TaskItem.configure({ nested: true }),
   Image,
-  // The emphasis marks issue #21 asked for beyond bold and italic (ADR 0018).
+  // Local emphasis marks preserve the canonical grammar (ADRs 0018 and 0021).
   Strikethrough,
   Highlight,
+  Underline,
   MermaidCodeBlock.configure({
     lowlight,
   }),
@@ -294,7 +295,7 @@ export function TipTapEditor({
       const heading = editor.isActive("heading") ? editor.getAttributes("heading").level as 1 | 2 | 3 | 4 | 5 | 6 : null;
       return { from: selection.from, to: selection.to, textSelection: selection instanceof TextSelection,
         bold: editor.isActive("bold"), italic: editor.isActive("italic"),
-        strikethrough: editor.isActive("strikethrough"), highlight: editor.isActive("highlight"),
+        strikethrough: editor.isActive("strikethrough"), highlight: editor.isActive("highlight"), underline: editor.isActive("underline"),
         heading };
     },
   });
@@ -332,6 +333,9 @@ export function TipTapEditor({
         break;
       case "strikethrough":
         editor.chain().focus().toggleMark("strikethrough").run();
+        break;
+      case "underline":
+        editor.chain().focus().toggleMark("underline").run();
         break;
       case "highlight":
         editor.chain().focus().toggleMark("highlight").run();

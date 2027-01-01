@@ -11,7 +11,7 @@
  * grammar Stout's editor renders today — headings, paragraphs, fenced code
  * blocks, bullet lists, GFM pipe tables, and task lists (checkboxes) — plus a minimal
  * inline grammar (`**bold**`, `*italic*`, `` `code` ``, `~~strikethrough~~`,
- * `==highlight==`, and `[[wikilinks]]`). The emphasis marks combine: the
+ * `==highlight==`, `++underline++`, and `[[wikilinks]]`). The emphasis marks combine: the
  * grammar nests them (`**bold *italic***`) and `serializeInline` writes the
  * canonical form back out.
  * Nested lists are flattened to a single level and other constructs degrade to
@@ -24,7 +24,7 @@ export type HeadingLevel = 1 | 2 | 3 | 4 | 5 | 6;
 /**
  * An inline formatting mark applied to a run of text.
  *
- * The emphasis marks (`bold`, `italic`, `strikethrough`, `highlight`) **combine**:
+ * The emphasis marks (`bold`, `italic`, `strikethrough`, `highlight`, `underline`) **combine**:
  * a run may carry more than one of them, and the canonical serializer writes
  * the combination back out (`**bold *italic***`, `***both***`). `code` is the
  * exception — it is exclusive and wins over all of them, because a code span
@@ -38,7 +38,8 @@ export type InlineMark =
   | "italic"
   | "code"
   | "strikethrough"
-  | "highlight";
+  | "highlight"
+  | "underline";
 
 /**
  * A `[[wikilink]]` to another note by its **title** (see `core/wikilink`).
@@ -557,9 +558,8 @@ export function extractWikiLinks(markdown: string): WikiLink[] {
  *
  * `code` is exclusive — a code span is literal text, so it wins over every
  * emphasis mark and never nests with one. The emphasis marks nest in the
- * order ADR 0018 fixed for their precedence (bold, italic, strikethrough,
- * highlight), so the same logical content always yields the same canonical
- * bytes. See ADR 0020.
+ * order bold, italic, strikethrough, highlight, underline, so the same logical
+ * content always yields the same canonical bytes. See ADRs 0020 and 0021.
  */
 const MARK_ORDER: readonly InlineMark[] = [
   "code",
@@ -567,10 +567,11 @@ const MARK_ORDER: readonly InlineMark[] = [
   "italic",
   "strikethrough",
   "highlight",
+  "underline",
 ];
 
 /** The delimiter families of the inline grammar. */
-type DelimiterFamily = "star" | "tilde" | "eq";
+type DelimiterFamily = "star" | "tilde" | "eq" | "plus";
 
 /**
  * A node of the inline scan: literal text, an atomic span (a code span or a
@@ -665,7 +666,7 @@ function scanInline(text: string): InlineNode[] {
   while (index < text.length) {
     const char = text[index];
 
-    if (char === "\\" && index + 1 < text.length && /[\\*~=`\s]/u.test(text[index + 1])) {
+    if (char === "\\" && index + 1 < text.length && /[\\*~=`+\s]/u.test(text[index + 1])) {
       plain += text[index + 1];
       index += 2;
       continue;
@@ -703,11 +704,11 @@ function scanInline(text: string): InlineNode[] {
       continue;
     }
 
-    // A delimiter run: `*` (bold/italic), `~~` (strikethrough), `==` (highlight).
-    if (char === "*" || char === "~" || char === "=") {
+    // A delimiter run: `*` (bold/italic), `~~` (strikethrough), `==` (highlight), `++` (underline).
+    if (char === "*" || char === "~" || char === "=" || char === "+") {
       const run = runLength(text, index, char);
       const family: DelimiterFamily =
-        char === "*" ? "star" : char === "~" ? "tilde" : "eq";
+        char === "*" ? "star" : char === "~" ? "tilde" : char === "=" ? "eq" : "plus";
       if (family === "star" || run >= 2) {
         flush();
         const flank = delimiterFlanking(index > 0 ? text[index - 1] : undefined, text[index + run]);
@@ -718,7 +719,7 @@ function scanInline(text: string): InlineNode[] {
           length: run,
           canOpen: flank.open,
           canClose: flank.close,
-          legacyClose: index > 0 && /\s/u.test(text[index - 1]) && (!isInlineBoundary(text[index + run]) || /[*~=]/u.test(text[index + run]) || text[index - 2] === "\\"),
+          legacyClose: index > 0 && /\s/u.test(text[index - 1]) && (!isInlineBoundary(text[index + run]) || /[*~=+]/u.test(text[index + run]) || text[index - 2] === "\\"),
         });
         index += run;
         continue;
@@ -749,7 +750,7 @@ function linkInlineNodes(nodes: InlineNode[]): InlineNode[] {
  *
  * A run of `*` can open or close as bold (two characters) or as italic (one);
  * the rule follows CommonMark and lets a single run carry both, which is what
- * makes `***both***` a run with two marks. `~~` and `==` always use two.
+ * makes `***both***` a run with two marks. `~~`, `==` and `++` always use two.
  */
 function delimiterUse(opener: InlineNode, closer: InlineNode): number {
   if (opener.family !== "star") return 2;
@@ -838,7 +839,7 @@ function matchInlineDelimiter(
         : "italic"
       : opener.family === "tilde"
         ? "strikethrough"
-        : "highlight";
+        : opener.family === "eq" ? "highlight" : "underline";
   const marked: InlineNode = { kind: "mark", text: "", mark, children };
 
   // Unlink the children and splice the marked run in their place.
@@ -939,7 +940,7 @@ function linkedInlineNodes(head: InlineNode | undefined): InlineNode[] {
  * Resolve a run of inline Markdown into formatted {@link MarkdownSpan spans}.
  *
  * Supports `**bold**`, `*italic*`, ``` `code` ```, `~~strikethrough~~`,
- * `==highlight==`, and `[[wikilinks]]`. The emphasis marks **combine**: a
+ * `==highlight==`, `++underline++`, and `[[wikilinks]]`. The emphasis marks **combine**: a
  * run may carry more than one of them, and `**bold *italic***` is a bold run
  * whose tail is also italic. A wikilink span keeps the literal `[[…]]` as
  * its `text` (so it serializes back unchanged) and carries the parsed
@@ -969,6 +970,8 @@ function wrapMark(mark: InlineMark, content: string, nested = false): string {
       return `~~${content}~~`;
     case "highlight":
       return `==${content}==`;
+    case "underline":
+      return `++${content}++`;
     case "code": {
       const longest = Math.max(0, ...(content.match(/`+/gu) ?? []).map((run) => run.length));
       const fence = "`".repeat(longest + 1);
@@ -1037,7 +1040,7 @@ function emitInlineItem(item: InlineItem, depth = 0, escape = true): string {
   let out = item.link
     ? item.text
     : escape
-      ? item.text.replace(/[\\*~=`]/gu, "\\$&")
+      ? item.text.replace(/[\\*~=`+]/gu, "\\$&")
       : item.text;
   for (let index = marks.length - 1; index >= 0; index -= 1) {
     out = wrapMark(marks[index], out, depth + index > 0);

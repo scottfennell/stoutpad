@@ -126,6 +126,29 @@ describe("parseInline", () => {
     ]);
   });
 
+  it("parses and serializes underline, including combined marks and literals", () => {
+    for (const [markdown, marks] of [
+      ["++text++", ["underline"]],
+      ["**++text++**", ["bold", "underline"]],
+      ["*++text++*", ["italic", "underline"]],
+      ["~~==++text++==~~", ["strikethrough", "highlight", "underline"]],
+    ] as [string, InlineMark[]][]) {
+      expect(parseInline(markdown)).toEqual([{ text: "text", marks }]);
+      const serialized = serializeInline(parseInline(markdown));
+      expect(serialized).toBe(markdown);
+      expect(serializeInline(parseInline(serialized))).toBe(serialized);
+    }
+    expect(parseInline("`++text++`")).toEqual([{ text: "++text++", marks: ["code"] }]);
+    expect(serializeInline([{ text: "text", marks: ["code", "underline"] }])).toBe("`text`");
+    for (const text of ["++", "a ++ b"]) {
+      expect(parseInline(text)).toEqual([{ text, marks: [] }]);
+      expect(serializeInline(parseInline(text))).toBe(text);
+    }
+    const note = "# Title\n\nBefore **bold** and ++underlined++ after.\n\n- untouched *item*\n";
+    expect(canonicalizeMarkdown(note)).toBe(note);
+    expect(canonicalizeMarkdown(canonicalizeMarkdown(note))).toBe(note);
+  });
+
   it("leaves an unmatched emphasis delimiter as plain text", () => {
     expect(parseInline("a ~~b c")).toEqual([{ text: "a ~~b c", marks: [] }]);
     expect(parseInline("a ==b c")).toEqual([{ text: "a ==b c", marks: [] }]);
