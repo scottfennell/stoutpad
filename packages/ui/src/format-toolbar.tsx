@@ -5,6 +5,7 @@ export type FormatCommandId =
   | "italic"
   | "strikethrough"
   | "highlight"
+  | "underline"
   | "heading1"
   | "heading2"
   | "heading3"
@@ -22,6 +23,7 @@ export interface FormatState {
   italic: boolean;
   strikethrough?: boolean;
   highlight?: boolean;
+  underline?: boolean;
   heading: 1 | 2 | 3 | 4 | 5 | 6 | null;
 }
 
@@ -31,6 +33,7 @@ export function formatCommands(state: FormatState): FormatCommand[] {
     { id: "italic", label: "Italic", hint: "Italic (Ctrl+I)", active: state.italic },
     { id: "strikethrough", label: "Strikethrough", hint: "Strikethrough (~~text~~)", active: state.strikethrough ?? false },
     { id: "highlight", label: "Highlight", hint: "Highlight (==text==)", active: state.highlight ?? false },
+    { id: "underline", label: "Underline", hint: "Underline (++text++)", active: state.underline ?? false },
     ...([1, 2, 3] as const).map((level) => ({ id: `heading${level}` as const, label: `Heading ${level}`, hint: `Heading ${level}`, active: state.heading === level })),
     { id: "paragraph", label: "Paragraph", hint: "Paragraph", active: state.heading === null },
   ];

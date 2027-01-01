@@ -35,6 +35,15 @@ describe("FormatToolbar", () => {
     expect(commands.find((command) => command.id === "highlight")?.active).toBe(false);
   });
 
+  it("reports underline state and its Markdown hint", () => {
+    const { rerender } = render(<FormatToolbar commands={formatCommands({ bold: false, italic: false, underline: false, heading: null })} onCommand={() => {}} />);
+    const button = screen.getByRole("button", { name: "Underline" });
+    expect(button.getAttribute("title")).toBe("Underline (++text++)");
+    expect(button.getAttribute("aria-pressed")).toBe("false");
+    rerender(<FormatToolbar commands={formatCommands({ bold: false, italic: false, underline: true, heading: null })} onCommand={() => {}} />);
+    expect(button.getAttribute("aria-pressed")).toBe("true");
+  });
+
   it("marks paragraph only when no heading is active", () => {
     expect(formatCommands({ bold: false, italic: true, heading: 4 }).every((c) => c.id !== "paragraph" || !c.active)).toBe(true);
     expect(formatCommands({ bold: false, italic: false, heading: null }).at(-1)?.active).toBe(true);

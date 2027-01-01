@@ -402,6 +402,28 @@ describe("TipTapEditor formatting toolbar", () => {
     fireEvent.click(screen.getByRole("button", { name: "Highlight" }));
     expect(onChange.mock.calls.at(-1)?.[0]).toBe("==Ship the walking skeleton.==\n");
   });
+  it("applies underline to a selection and reloads the canonical Markdown", async () => {
+    let editor: Editor | null = null;
+    const onChange = vi.fn();
+    const ready = (value: Editor | null) => { editor = value; };
+    const { unmount } = render(<TipTapEditor markdown={"Before text after.\n"} onChange={onChange} onEditorReady={ready} />);
+    await waitFor(() => expect(editor).not.toBeNull());
+    const instance = editor as unknown as Editor;
+    const text = screen.getByText("Before text after.").firstChild!;
+    const from = instance.view.posAtDOM(text, 7);
+    act(() => { instance.commands.setTextSelection({ from, to: from + 4 }); });
+    expect(screen.getByRole("button", { name: "Underline" }).getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(screen.getByRole("button", { name: "Underline" }));
+    expect(onChange.mock.calls.at(-1)?.[0]).toBe("Before ++text++ after.\n");
+    expect(screen.getByRole("button", { name: "Underline" }).getAttribute("aria-pressed")).toBe("true");
+    expect(instance.state.selection.from).toBe(from);
+    expect(instance.state.selection.to).toBe(from + 4);
+    unmount();
+    render(<TipTapEditor markdown={"Before ++text++ after.\n"} onChange={vi.fn()} onEditorReady={ready} />);
+    await waitFor(() => expect(editor).not.toBeNull());
+    expect(screen.getByText("text").closest("u")).toBeTruthy();
+  });
+
   it("combines the emphasis marks so no format is silently dropped", async () => {
     let editor: Editor | null = null;
     const onChange = vi.fn();

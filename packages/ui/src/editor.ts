@@ -75,6 +75,7 @@ const MARK_NAME: Record<InlineMark, string> = {
   code: "code",
   strikethrough: "strikethrough",
   highlight: "highlight",
+  underline: "underline",
 };
 
 /** ProseMirror/TipTap mark name → Stout inline mark. */
@@ -84,6 +85,7 @@ const MARK_FROM_NAME: Record<string, InlineMark> = {
   code: "code",
   strikethrough: "strikethrough",
   highlight: "highlight",
+  underline: "underline",
 };
 
 function spanToTextNode(span: MarkdownSpan): JSONContent | null {
